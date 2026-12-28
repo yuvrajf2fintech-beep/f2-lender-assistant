@@ -1,0 +1,72 @@
+{
+  "version": "partner-card-v6",
+  "fingerprint": "upload:382c66f6fc4a85c4:interest_rates.xlsx:1:9474:1797062754429",
+  "updatedAt": "2026-12-12 15:28:48",
+  "byPartner": {
+    "bajaj_finance": {
+      "professional": "14.6% p.a.",
+      "personal": "14.5% p.a.",
+      "business": "16% p.a."
+    },
+    "abfl": {
+      "professional": "14% p.a.",
+      "personal": "13% p.a.",
+      "business": "17% p.a."
+    },
+    "chola": {
+      "professional": "15% p.a.",
+      "personal": "15% p.a.",
+      "business": "18.5% p.a."
+    },
+    "tata_capital": {
+      "professional": "13.5% p.a.",
+      "personal": "13% p.a.",
+      "business": "15% p.a."
+    },
+    "lt_finance": {
+      "professional": "13.75% p.a.",
+      "personal": "13% p.a.",
+      "business": "15% p.a."
+    },
+    "godrej": {
+      "professional": "14.5% p.a.",
+      "personal": "14% p.a.",
+      "business": "18% p.a."
+    },
+    "poonawalla": {
+      "professional": "14% p.a.",
+      "personal": "13% p.a.",
+      "business": "16% p.a."
+    },
+    "bajaj_markets": {
+      "professional": "14% p.a.",
+      "personal": "14% p.a.",
+      "business": "16% p.a."
+    },
+    "credit_saison": {
+      "professional": "14% p.a.",
+      "business": "15.5% p.a."
+    },
+    "icici": {
+      "personal": "10.35% p.a."
+    },
+    "smfg": {
+      "professional": "14% p.a.",
+      "business": "15.5% p.a."
+    },
+    "hdfc": {
+      "personal": "11% p.a."
+    },
+    "idfc": {
+      "professional": "11.75% p.a.",
+      "personal": "10.5% p.a.",
+      "business": "15% p.a."
+    },
+    "axis": {
+      "personal": "10.5% p.a."
+    },
+    "bandhan": {
+      "personal": "10.5% p.a."
+    }
+  }
+}

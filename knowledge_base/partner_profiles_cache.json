@@ -1,0 +1,197 @@
+{
+  "bajaj_finance": {
+    "version": "partner-card-v6",
+    "fingerprint": "upload:1117b22c49c4e972:BAJAJ_FINANCE_PROFESSIONAL_LOAN.xlsx:1:9318:1798441739742",
+    "updatedAt": "2026-12-28 12:56:50",
+    "profile": {
+      "tagline": "Bajaj Finance - Professional Loan",
+      "loanRange": "₹50K – ₹80L",
+      "minInterestRate": "14% p.a.",
+      "policyRoiDetails": "Min ROI: 14% | Max ROI: 16%",
+      "cibilRule": "Not mentioned in policy"
+    },
+    "llmExtracted": true
+  },
+  "abfl": {
+    "version": "partner-card-v6",
+    "fingerprint": "upload:fc4df3036a462ff3:ABFL_PROFESSIONAL_LOAN.xlsx:2:10335:1798441739885",
+    "updatedAt": "2026-12-28 12:56:53",
+    "profile": {
+      "tagline": "ABFL - Professional Loan",
+      "loanRange": "₹2 Lakhs – ₹75 Lakhs",
+      "minInterestRate": "14% p.a.",
+      "policyRoiDetails": "Slab-based:\n• Below ₹20 Lakhs → 20% (Term Loan)\n• Up to ₹30 Lakhs → 18% ROI\n• More than ₹30 Lakhs → 16% - 18%\n• More than ₹50 Lakhs → 14%\n• Flexi Fees → ₹5999\n• AMC → 0.5%\n• Document Charges → 0.20%\n• Insurance → 1.25",
+      "cibilRule": "710 CIBIL · 7 Enquiries"
+    },
+    "llmExtracted": true
+  },
+  "chola": {
+    "version": "partner-card-v6",
+    "fingerprint": "upload:8d2267064c096c80:CHOLA_PROFESSIONAL_LOAN.xlsx:3:11419:1798441739823",
+    "updatedAt": "2026-12-28 12:56:55",
+    "profile": {
+      "tagline": "Cholamandalam - Professional Loan",
+      "loanRange": "₹1 Lakh – ₹50 Lakhs",
+      "minInterestRate": "14% p.a.",
+      "policyRoiDetails": "MBBS: 15.5%\nBHMS/BAMS/BDS: 16-16.5%\nMD: 14.5% (MIN 14% ON APPROVAL BASIS)",
+      "cibilRule": "680 up to ₹10L · 700 above ₹10L"
+    },
+    "llmExtracted": true
+  },
+  "tata_capital": {
+    "version": "partner-card-v6",
+    "fingerprint": "upload:98e524a81cf76f61:TATA_PROFESSIONAL_LOAN.xlsx:1:9715:1798441739823",
+    "updatedAt": "2026-12-28 12:56:56",
+    "profile": {
+      "tagline": "Tata - Professional Loan",
+      "loanRange": "₹5L – ₹30L",
+      "minInterestRate": "Not in policy",
+      "policyRoiDetails": "Not mentioned in policy",
+      "cibilRule": "725+ CIBIL · 5 Enq/30d"
+    },
+    "llmExtracted": true
+  },
+  "lt_finance": {
+    "version": "partner-card-v6",
+    "fingerprint": "upload:3d6b9368c6cec5f8:LNT_PROFESSIONAL_LOAN.xlsx:4:8245:1798441739775",
+    "updatedAt": "2026-12-28 12:56:59",
+    "profile": {
+      "tagline": "L&T Finance - Professional Loan & Sme Unsecured BL Policy Reference",
+      "loanRange": "₹7L – ₹75L",
+      "minInterestRate": "12% p.a.",
+      "policyRoiDetails": "Professional Loan: 14.5%\nSME Professional Degree Program: 12–14%\nSME Professional Income / Gross Receipts: 12–14%\nSME BL Income: 16–19%\nSME BL GST: 17.5% – 19%\nSME BL ABB: 17.5% – 19%\nSME BL DOD Program: ROI +1",
+      "cibilRule": "720 minimum CIBIL · 0/-1 not considered"
+    },
+    "llmExtracted": true
+  },
+  "godrej": {
+    "version": "partner-card-v6",
+    "fingerprint": "upload:67393e3b8353d155:GODREJ_PROFESSIONAL_LOAN.xlsx:2:10254:1798441739789",
+    "updatedAt": "2026-12-28 12:57:00",
+    "profile": {
+      "tagline": "Godrej - Professional Loan",
+      "loanRange": "Up to ₹2 Cr",
+      "minInterestRate": "14% p.a.",
+      "policyRoiDetails": "Rate / TAT: 14–15.25% / 1 day (depend upon profile & loan amount)",
+      "cibilRule": "700+ CIBIL · 650+ Cat A/B"
+    },
+    "llmExtracted": true
+  },
+  "poonawalla": {
+    "version": "partner-card-v6",
+    "fingerprint": "upload:e899b6e40363a0fa:POONAWALA_PROFESSIONAL_LOAN.xlsx:8:10841:1798441739876",
+    "updatedAt": "2026-12-28 12:57:02",
+    "profile": {
+      "tagline": "Poonawala - Professional Loan",
+      "loanRange": "₹1L – ₹75L",
+      "minInterestRate": "14% p.a.",
+      "policyRoiDetails": "Dropline OD:\n• Tenure up to 36 months: 14.00% p.a.\n• Tenure above 36 months: 14.50% p.a.",
+      "cibilRule": "CIBIL ≥720 · Max 5 unsecured enquiries/3 months"
+    },
+    "llmExtracted": true
+  },
+  "bajaj_markets": {
+    "version": "partner-card-v6",
+    "fingerprint": "upload:02174e764ce339c5:BAJAJ_MARKET_DR_PROFESSIONAL_LOAN.xlsx:3:11270:1798441739742|upload:d8a22fe0b2628b12:BAJAJ_MARKET_CA_PROFESSIONAL_LOAN.xlsx:2:10111:1798441739852",
+    "updatedAt": "2026-12-28 12:57:04",
+    "profile": {
+      "tagline": "Bajaj Market - CA Professional Loan",
+      "loanRange": "₹3L – ₹50L",
+      "minInterestRate": "14% p.a.",
+      "policyRoiDetails": "14.5% - 15%, 14% (Based on amount and experience)",
+      "cibilRule": "CIBIL <700 & 0/-1 with Exp >10Y not allowed"
+    },
+    "llmExtracted": true
+  },
+  "credit_saison": {
+    "version": "partner-card-v6",
+    "fingerprint": "upload:44360218e34dcc96:CREDIT_SAISON_PROFESSIONAL_LOAN.xlsx:2:6205:1796965562071",
+    "updatedAt": "2026-12-18 11:16:23",
+    "profile": {
+      "tagline": "Credit Saison - Professional Loan",
+      "loanRange": "Not in policy",
+      "minInterestRate": "Not in policy",
+      "policyRoiDetails": "Not mentioned in policy",
+      "cibilRule": "650+ CIBIL (Business Loans)"
+    },
+    "llmExtracted": true
+  },
+  "icici": {
+    "version": "partner-card-v6",
+    "fingerprint": "upload:272e3c1936b3a8bd:ICICI_BANK_PROFESSIONAL_LOAN.xlsx:2:10520:1796965562188",
+    "updatedAt": "2026-12-18 11:16:26",
+    "profile": {
+      "tagline": "ICICI Bank - Professional Loan",
+      "loanRange": "Up to ₹5 Cr+",
+      "minInterestRate": "Not in policy",
+      "policyRoiDetails": "Not mentioned in policy",
+      "cibilRule": "725-750+ preferred (unsecured)"
+    },
+    "llmExtracted": true
+  },
+  "smfg": {
+    "version": "partner-card-v6",
+    "fingerprint": "upload:55433fa1ea1f27bc:SMFG_PROFESSIONAL_LOAN(nd).xlsx:2:10009:1798105388261",
+    "updatedAt": "2026-12-24 15:32:05",
+    "profile": {
+      "tagline": "SMFG - Professional Loan",
+      "loanRange": "₹50K – ₹80L",
+      "minInterestRate": "8.5% p.a.",
+      "policyRoiDetails": "Range: 8.5% – 17.5%\nECLGS Scheme: 8.5% – 13%",
+      "cibilRule": "Not mentioned in policy"
+    },
+    "llmExtracted": true
+  },
+  "hdfc": {
+    "version": "partner-card-v6",
+    "fingerprint": "upload:4c9980d4a9723adc:HDFC_PROFESSIONAL_LOAN.xlsx:3:6517:1798441739775",
+    "updatedAt": "2026-12-28 12:57:06",
+    "profile": {
+      "tagline": "HDFC - Self Employed / Consultant",
+      "loanRange": "Up to ₹75L",
+      "minInterestRate": "Not in policy",
+      "policyRoiDetails": "Not mentioned in policy",
+      "cibilRule": "Not in policy"
+    },
+    "llmExtracted": true
+  },
+  "idfc": {
+    "version": "partner-card-v6",
+    "fingerprint": "upload:905802e78f5aee05:IDFC_PROFESSIONAL_LOAN.xlsx:14:16852:1798441739823",
+    "updatedAt": "2026-12-28 12:57:09",
+    "profile": {
+      "tagline": "IDFC - Professional Loan",
+      "loanRange": "₹5L – ₹1 Cr",
+      "minInterestRate": "Not in policy",
+      "policyRoiDetails": "Not mentioned in policy",
+      "cibilRule": "CIBIL >=715 · BAMS/BHMS >=740"
+    },
+    "llmExtracted": true
+  },
+  "axis": {
+    "version": "partner-card-v6",
+    "fingerprint": "upload:adb609fc821827de:AXIS_PROFESSIONAL_LOAN.xlsx:2:10393:1796877432475",
+    "updatedAt": "2026-12-18 11:16:35",
+    "profile": {
+      "tagline": "Axis - Professional Loan",
+      "loanRange": "₹14L – ₹35L",
+      "minInterestRate": "9.99% p.a.",
+      "policyRoiDetails": "Segment-specific:\n• General Degree Programme → 9.99%\n• BDS → 12%\n• CA Degree → 12%\n• CS/CMA/CA → 15%",
+      "cibilRule": "700+ CIBIL · 5 Enq/30d"
+    },
+    "llmExtracted": true
+  },
+  "bandhan": {
+    "version": "partner-card-v6",
+    "fingerprint": "upload:df2bcb803dade35e:BANDHAN_BANK_PROFESSIONAL_LOAN.xlsx:1:9878:1798441739852",
+    "updatedAt": "2026-12-28 12:57:12",
+    "profile": {
+      "tagline": "Bandhan Bank - Professional Loan",
+      "loanRange": "Up to ₹40 L",
+      "minInterestRate": "10.25% p.a.",
+      "policyRoiDetails": "10.25% to 12.99% basis CIBIL & loan amount",
+      "cibilRule": "700+ CIBIL · ≤10 enquiries/1 month"
+    },
+    "llmExtracted": true
+  }
+}

@@ -1,0 +1,6 @@
+{
+  "name": "F2 Lender Assistant",
+  "description": "Financial and lender policy document intelligence workspace with knowledge base digests, deep map-reduce analysis, and conversational memory.",
+  "requestFramePermissions": ["camera"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

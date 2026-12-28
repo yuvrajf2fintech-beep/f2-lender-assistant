@@ -1,0 +1,171 @@
+{
+  "pending": [
+    {
+      "id": "e991f517",
+      "text": "The assistant's knowledge is strictly limited to the provided lending policy workbooks (ABFL, Axis, Chola, Credit Saison, Godrej, HDFC, SMFG) and F2 Fintech operational trackers (Jan–Nov 2026); it cannot answer general knowledge questions.",
+      "created": "2026-12-07 11:43:38"
+    },
+    {
+      "id": "b44a6acf",
+      "text": "F2 Fintech operational trackers (Jan–Nov 2026) contain 15 distinct active lenders, but policy workbooks are only available for 7 of them (ABFL, Axis, Chola, Credit Saison, Godrej, HDFC, SMFG).",
+      "created": "2026-12-07 11:43:38"
+    },
+    {
+      "id": "851821a9",
+      "text": "Rejection analysis must distinguish between **tracker remarks** (verbatim credit/ops team comments at time of decline) and **policy rules** (published eligibility criteria); the assistant maps tracker rows to policy rules only when explicitly asked.",
+      "created": "2026-12-07 11:43:38"
+    },
+    {
+      "id": "57516a27",
+      "text": "F2 Fintech has 12 active lending partners tracked in 2026 MIS data: ABFL, Axis Bank, Cholamandalam, HDFC Bank, Godrej Capital, Credit Saison, ICICI Bank, IDFC First Bank, IndusInd Bank, Kotak Mahindra Bank, L&T Finance, and Tata Capital.",
+      "created": "2026-12-08 10:53:07"
+    },
+    {
+      "id": "bbe72f4e",
+      "text": "\"CAM\" in operational trackers is a case-level flag (YES/NO/Blank) indicating Channel Account Manager involvement, not a count of trained personnel; the assistant cannot quantify total CAMs.",
+      "created": "2026-12-08 10:53:07"
+    },
+    {
+      "id": "59bf87a3",
+      "text": "Policy workbooks are available for ABFL, Axis, Chola, HDFC, Godrej, and Credit Saison, enabling detailed parameter comparisons (age, vintage, CIBIL, FOIR, income computation, product caps).",
+      "created": "2026-12-08 10:53:07"
+    },
+    {
+      "id": "c9dafcc0",
+      "text": "The assistant has ingested 15 distinct Excel files (policy workbooks, monthly MIS trackers Jan–Nov 2026, and 22 standalone CAM reports) totaling 2,626+ records; all analysis must cite specific sheets, rows, or digests from this session context.",
+      "created": "2026-12-08 12:32:33"
+    },
+    {
+      "id": "c8d38a63",
+      "text": "CAM Reports (22 files) and MIS Trackers (7 monthly files) are separate datasets; cross-matching requires using Customer Name, Phone, PAN, Lender, and Ticket ID—only 7 entries currently match where MIS `CAM` flag = YES.",
+      "created": "2026-12-08 12:32:33"
+    },
+    {
+      "id": "5e55733f",
+      "text": "F2 Fintech partners with 12 active lenders (ABFL, Axis, Chola, HDFC, Godrej, Credit Saison, etc.) derived from the `LENDER` column in operational trackers; policy comparisons must reference the specific lender's workbook matrix.",
+      "created": "2026-12-08 12:32:33"
+    },
+    {
+      "id": "8532931c",
+      "text": "The assistant's \"knowledge base\" is strictly limited to files uploaded in the current session; it does not retain external bank/NBFC policy matrices unless explicitly provided by the user in that session.",
+      "created": "2026-12-08 12:54:43"
+    },
+    {
+      "id": "4eae9789",
+      "text": "CAM Reports (standalone `CAM_Report_*.xlsx` files) and Operational MIS Trackers (monthly `*.xlsx` files) are distinct data sources; cross-matching requires explicit keys (Name, Phone, PAN, Lender, Ticket ID) and yields limited overlap (e.g., only 7 matches found in session).",
+      "created": "2026-12-08 12:54:43"
+    },
+    {
+      "id": "9d48f76d",
+      "text": "The `CAM` column in MIS trackers is a binary flag (YES/NO/blank) indicating Channel Account Manager involvement on an application row, not an employee roster or role designation.",
+      "created": "2026-12-08 12:54:43"
+    },
+    {
+      "id": "e979b9e7",
+      "text": "The knowledge base contains 44 indexed workbooks across three categories: Policies (10), MIS Files (11), and CAM Reports (23), covering Jan–Nov 2026.",
+      "created": "2026-12-08 14:00:23"
+    },
+    {
+      "id": "9afe83f3",
+      "text": "No standalone formal bank policy PDFs exist; lender policies are derived from two explicit policy workbooks (ABFL Professional Loans, ICICI Bank Personal Loan) and embedded in operational tracker `Ops Remarks`/`Credit Remarks` for 15+ lenders.",
+      "created": "2026-12-08 14:00:23"
+    },
+    {
+      "id": "a95a8d5c",
+      "text": "The assistant is not ML-trained on banks; it has read-only indexed access to the user's (F2 Fintech) uploaded workbooks only.",
+      "created": "2026-12-08 14:00:23"
+    },
+    {
+      "id": "980d9081",
+      "text": "The Knowledge Base contains 48 indexed workbooks covering 14 distinct lending partners (11 with dedicated Policy/Checker workbooks + 3 in \"Other\").",
+      "created": "2026-12-09 10:40:21"
+    },
+    {
+      "id": "bd4faee3",
+      "text": "Lender roster: **Banks** – Axis, Bandhan, HDFC, ICICI, IDFC, Yes; **NBFCs** – ABFL, Bajaj Finance, Bajaj Markets, Cholamandalam, Credit Saison, Godrej Capital, L&T Finance, Poonawalla Fincorp, SMFG India Credit, Tata Capital.",
+      "created": "2026-12-09 10:40:21"
+    },
+    {
+      "id": "df5b980f",
+      "text": "Product focus is heavily weighted toward **Professional/Degree-Based Loans** (Doctors, CAs, CS) and **Secured/Unsecured Business Loans**; eligibility matrices are documented per lender in dedicated checker workbooks.",
+      "created": "2026-12-09 10:40:21"
+    },
+    {
+      "id": "2e595cf6",
+      "text": "ABFL Professional Loans policy is sourced exclusively from the `ABFL_Professional_Loans_Checker.xlsx` workbook; no other ABFL/ABCL policy workbooks exist in the Knowledge Base.",
+      "created": "2026-12-09 13:27:08"
+    },
+    {
+      "id": "cd9f904a",
+      "text": "CAM reports contain a specific credit assessment row (e.g., Row 65) that explicitly rates eligibility per lender (Eligible/Nil/Limited), which should be cited as the primary evidence for proceed/decline decisions.",
+      "created": "2026-12-09 13:27:08"
+    },
+    {
+      "id": "73355aa2",
+      "text": "Godrej Capital Doctor Loans have a maximum applicant age limit of 35 years; applicants older than 35 are automatically ineligible regardless of other qualifications.",
+      "created": "2026-12-09 13:27:08"
+    },
+    {
+      "id": "4697b5a2",
+      "text": "Bajaj Finance Professional Loan has two distinct policy frameworks: \"Core\" (broadest profession list, 5 product variants, up to ₹80L) and \"Professional Loan Scheme\" (starts at ₹2L, degree-wise caps for doctors).",
+      "created": "2026-12-10 13:03:57"
+    },
+    {
+      "id": "a11935b0",
+      "text": "For MBBS doctors with 15+ years experience, CIBIL ~725, and FOIR ~32%, top lender matches are Poonawalla Fincorp, L&T Finance, and Tata Capital (all accept MBBS, CIBIL ≤725, age up to 60-65, tenure up to 72-84 months).",
+      "created": "2026-12-10 13:03:57"
+    },
+    {
+      "id": "b8c0a849",
+      "text": "Godrej Professional Loan policy has no published maximum loan amount ceiling; eligibility is confirmed for eligible professions (including doctors) with CIBIL ≥700, age 25-65, vintage ≥3 years, but sanction limit requires internal verification.",
+      "created": "2026-12-10 13:03:57"
+    },
+    {
+      "id": "4837db14",
+      "text": "Bandhan Bank Professional Loan requires ABB ≥ 1 proposed EMI on 5 specific dates (5th, 15th, 20th, 25th, month-end) for all 12 months; no new bank account opening required.",
+      "created": "2026-12-12 15:48:13"
+    },
+    {
+      "id": "3df81e59",
+      "text": "HDFC SEP Doc-Degree Professional Loan is exclusively for self-employed allopathic doctors (MBBS/MD/MS); max loan amount scales with vintage (e.g., MBBS 15 yrs exp → ₹40L, MD/MS 15 yrs exp → ₹50L).",
+      "created": "2026-12-12 15:48:13"
+    },
+    {
+      "id": "4ecb8e57",
+      "text": "Knowledge Base currently contains Professional Loan policies for 15 lenders; 11 publish explicit ROI in policy files, 4 (Axis, HDFC, ICICI, Bandhan) rely on fallback Average Bank Interest Rates sheet.",
+      "created": "2026-12-12 15:48:13"
+    },
+    {
+      "id": "9252ec14",
+      "text": "The assistant must always ask for the loan type before listing eligible lenders, as the Knowledge Base is organized by product (e.g., Professional Loan, Personal Loan, etc.) and currently only has 16 policy files for Professional Loans.",
+      "created": "2026-12-15 11:17:20"
+    },
+    {
+      "id": "1dc20ec1",
+      "text": "The file `F2_CAM_CIBIL_Report_2026-11-29.xlsx` is an internal tracking report covering 18 lending partners (14 NBFCs, 4 Banks, 1 internal platform), not an application form; users must filter it by Provider and document readiness to extract individual CAM/CIBIL files for submission.",
+      "created": "2026-12-15 11:17:20"
+    },
+    {
+      "id": "ac6a2470",
+      "text": "None of the 16 Professional Loan policy workbooks contain interest rates (ROI), CIBIL cut-offs, FOIR limits, age caps, vintage requirements, or maximum ticket sizes—they only confirm product existence—so a borrower's full financial profile is required for eligibility assessment.",
+      "created": "2026-12-15 11:17:20"
+    },
+    {
+      "id": "b3548d92",
+      "text": "Cash income is always excluded from income calculations for Professional Loan eligibility across all lenders.",
+      "created": "2026-12-18 11:22:06"
+    },
+    {
+      "id": "54639d6c",
+      "text": "The assistant requires explicit confirmation of loan type (e.g., \"Professional Loan\") before evaluating lender eligibility, even if the CAM header indicates it.",
+      "created": "2026-12-18 11:22:06"
+    },
+    {
+      "id": "0fd9f5d0",
+      "text": "Active loans with specific lenders (e.g., Bajaj Markets, SMFG India Credit) can trigger mutual restriction clauses that block eligibility with partner lenders.",
+      "created": "2026-12-18 11:22:06"
+    }
+  ],
+  "items": [],
+  "turns_since_review": 9
+}
