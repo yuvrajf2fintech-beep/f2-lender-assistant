@@ -10,7 +10,9 @@ import {
 } from './env';
 
 export const SESSION_COOKIE_NAME = 'f2_session';
+export const GUEST_COOKIE_NAME = 'f2_guest_id';
 const SESSION_TTL_MS = 7 * 24 * 60 * 60 * 1000;
+const GUEST_TTL_SEC = 365 * 24 * 60 * 60;
 const PBKDF2_ITERATIONS = 100_000;
 
 interface DbUser {
@@ -104,6 +106,43 @@ export function buildClearSessionCookie(request: Request): string {
   const parts = [`${SESSION_COOKIE_NAME}=`, 'Path=/', 'Max-Age=0', 'HttpOnly', 'SameSite=Lax'];
   if (url.protocol === 'https:') parts.push('Secure');
   return parts.join('; ');
+}
+
+export function buildGuestCookie(guestId: string, request: Request): string {
+  const url = new URL(request.url);
+  const parts = [
+    `${GUEST_COOKIE_NAME}=${encodeURIComponent(guestId)}`,
+    'Path=/',
+    `Max-Age=${GUEST_TTL_SEC}`,
+    'HttpOnly',
+    'SameSite=Lax',
+  ];
+  if (url.protocol === 'https:') parts.push('Secure');
+  return parts.join('; ');
+}
+
+export interface ChatOwnerInfo {
+  ownerKey: string;
+  user: AuthUser | null;
+  setGuestCookie?: string;
+}
+
+export async function resolveChatOwner(cfg: SbConfig, request: Request): Promise<ChatOwnerInfo> {
+  const user = await getAuthUser(cfg, request).catch(() => null);
+  if (user) {
+    return { ownerKey: `user:${user.id}`, user };
+  }
+  const cookies = parseCookies(request.headers.get('Cookie'));
+  const existing = (cookies[GUEST_COOKIE_NAME] || '').trim();
+  if (/^[a-f0-9]{16,64}$/i.test(existing)) {
+    return { ownerKey: `guest:${existing}`, user: null };
+  }
+  const freshId = randomHex(16);
+  return {
+    ownerKey: `guest:${freshId}`,
+    user: null,
+    setGuestCookie: buildGuestCookie(freshId, request),
+  };
 }
 
 export async function getAuthUser(cfg: SbConfig, request: Request): Promise<AuthUser | null> {

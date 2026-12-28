@@ -58,9 +58,11 @@ function remoteChunksKey(digest: string): string {
   return `attachments/${digest}/chunks.json`;
 }
 
-export function loadChatAttachments(): Record<string, UploadRecord> {
-  const raw = safeReadJson<Record<string, UploadRecord>>(INDEX_FILE, {});
-  const out: Record<string, UploadRecord> = {};
+type ChatAttachRecord = UploadRecord & { ownerIds?: string[] };
+
+export function loadChatAttachments(): Record<string, ChatAttachRecord> {
+  const raw = safeReadJson<Record<string, ChatAttachRecord>>(INDEX_FILE, {});
+  const out: Record<string, ChatAttachRecord> = {};
   for (const [sid, rec] of Object.entries(raw)) {
     out[sid] = {
       ...rec,
@@ -70,7 +72,7 @@ export function loadChatAttachments(): Record<string, UploadRecord> {
   return out;
 }
 
-function saveChatAttachments(index: Record<string, UploadRecord>) {
+function saveChatAttachments(index: Record<string, ChatAttachRecord>) {
   atomicWriteJson(INDEX_FILE, index);
   const cfg = getSupabaseConfig();
   if (cfg.enabled) {
@@ -80,19 +82,21 @@ function saveChatAttachments(index: Record<string, UploadRecord>) {
   }
 }
 
-export function listChatAttachmentEntries() {
+export function listChatAttachmentEntries(ownerKey?: string) {
   const index = loadChatAttachments();
-  return Object.entries(index).map(([sid, info]) => {
-    const resolved = resolveInside(CHAT_ATTACH_DIR, info.path);
-    return {
-      source_id: sid,
-      name: info.name,
-      path: info.path,
-      added: info.added,
-      chunks: info.chunks,
-      exists: Boolean(resolved && fs.existsSync(resolved)),
-    };
-  });
+  return Object.entries(index)
+    .filter(([, info]) => !ownerKey || (Array.isArray(info.ownerIds) && info.ownerIds.includes(ownerKey)))
+    .map(([sid, info]) => {
+      const resolved = resolveInside(CHAT_ATTACH_DIR, info.path);
+      return {
+        source_id: sid,
+        name: info.name,
+        path: info.path,
+        added: info.added,
+        chunks: info.chunks,
+        exists: Boolean(resolved && fs.existsSync(resolved)),
+      };
+    });
 }
 
 /**
@@ -102,7 +106,8 @@ export function listChatAttachmentEntries() {
  */
 export async function ingestChatAttachment(
   rawName: string,
-  buffer: Buffer
+  buffer: Buffer,
+  ownerKey?: string
 ): Promise<{ sourceId: string; message: string; alreadyExists?: boolean }> {
   const name = sanitizeFilename(rawName);
   const ext = (name.split('.').pop() || '').toLowerCase();
@@ -114,6 +119,14 @@ export async function ingestChatAttachment(
   const sid = `chatfile:${digest}`;
   const index = loadChatAttachments();
   if (index[sid]) {
+    if (ownerKey) {
+      const owners = Array.isArray(index[sid].ownerIds) ? index[sid].ownerIds! : [];
+      if (!owners.includes(ownerKey)) {
+        index[sid].ownerIds = [...owners, ownerKey];
+        saveChatAttachments(index);
+        await flushSupabaseSync();
+      }
+    }
     return {
       sourceId: sid,
       message: `${index[sid].name} attached.`,
@@ -160,6 +173,7 @@ export async function ingestChatAttachment(
     name,
     path: filePath,
     ...(rKey ? { remote_path: rKey } : {}),
+    ...(ownerKey ? { ownerIds: [ownerKey] } : {}),
     added: nowTimestamp(),
     chunks: chunks.length,
   };

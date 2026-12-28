@@ -19,6 +19,7 @@ import {
   loginUser,
   logoutUser,
   registerUser,
+  resolveChatOwner,
 } from '../_shared/auth';
 import {
   DEFAULT_MODEL,
@@ -61,6 +62,7 @@ interface UploadRecord {
   path?: string;
   remote_path?: string;
   category?: SourceCategory;
+  ownerIds?: string[];
   added: string;
   chunks: number;
 }
@@ -337,13 +339,18 @@ async function handleChatAsk(context: PagesContext, cfg: SbConfig): Promise<Resp
   if (!question) return errorJson('Please enter a question.', 400);
 
   const apiKey = (context.env.NVIDIA_API_KEY || '').trim();
+  const owner = await resolveChatOwner(cfg, context.request);
   const settings = await loadSettings(cfg);
   const acfg = await loadAssistantConfig(cfg);
   const convs = await loadChats(cfg);
   let conv = convs.find((c) => c.id === convId);
+  if (conv && conv.ownerId !== owner.ownerKey) {
+    return errorJson('Conversation not found.', 404);
+  }
   if (!conv) {
     conv = {
       id: convId,
+      ownerId: owner.ownerKey,
       title: makeTitle(question),
       created: nowTimestamp(),
       updated: nowTimestamp(),
@@ -566,13 +573,14 @@ async function handleChatAsk(context: PagesContext, cfg: SbConfig): Promise<Resp
 
   context.waitUntil(work);
 
-  return new Response(readable, {
-    headers: {
-      'Content-Type': 'text/event-stream; charset=utf-8',
-      'Cache-Control': 'no-cache, no-transform',
-      Connection: 'keep-alive',
-    },
-  });
+  const sseHeaders: Record<string, string> = {
+    'Content-Type': 'text/event-stream; charset=utf-8',
+    'Cache-Control': 'no-cache, no-transform',
+    Connection: 'keep-alive',
+  };
+  if (owner.setGuestCookie) sseHeaders['Set-Cookie'] = owner.setGuestCookie;
+
+  return new Response(readable, { headers: sseHeaders });
 }
 
 async function handleKbBuild(context: PagesContext, cfg: SbConfig): Promise<Response> {
@@ -709,13 +717,12 @@ async function handleKbBuild(context: PagesContext, cfg: SbConfig): Promise<Resp
 
   context.waitUntil(work);
 
-  return new Response(readable, {
-    headers: {
-      'Content-Type': 'text/event-stream; charset=utf-8',
-      'Cache-Control': 'no-cache, no-transform',
-      Connection: 'keep-alive',
-    },
-  });
+  const sseHeaders: Record<string, string> = {
+    'Content-Type': 'text/event-stream; charset=utf-8',
+    'Cache-Control': 'no-cache, no-transform',
+    Connection: 'keep-alive',
+  };
+  return new Response(readable, { headers: sseHeaders });
 }
 
 async function handleApi(context: PagesContext): Promise<Response> {
@@ -731,8 +738,12 @@ async function handleApi(context: PagesContext): Promise<Response> {
 
   // ---- AUTH ----
   if (path === '/api/auth/me' && method === 'GET') {
-    const user = await getAuthUser(cfg, request).catch(() => null);
-    return jsonResponse({ user });
+    const owner = await resolveChatOwner(cfg, request);
+    return jsonResponse(
+      { user: owner.user },
+      200,
+      owner.setGuestCookie ? { 'Set-Cookie': owner.setGuestCookie } : undefined
+    );
   }
 
   if (path === '/api/auth/register' && method === 'POST') {
@@ -758,13 +769,15 @@ async function handleApi(context: PagesContext): Promise<Response> {
 
   // ---- SYSTEM & STATUS ----
   if (path === '/api/status' && method === 'GET') {
-    const [manifest, convs, settings] = await Promise.all([
+    const [manifest, convs, settings, owner] = await Promise.all([
       loadManifest(cfg),
       loadChats(cfg),
       loadSettings(cfg),
+      resolveChatOwner(cfg, request),
     ]);
     const apiKey = (env.NVIDIA_API_KEY || '').trim();
     const readyCount = manifest.sources.filter((s) => s.kb_status === 'Ready').length;
+    const ownerChatsCount = convs.filter((c) => c.ownerId === owner.ownerKey).length;
     const problem = !cfg.enabled
       ? 'Supabase environment variables are missing in Cloudflare Pages.'
       : !apiKey
@@ -779,9 +792,13 @@ async function handleApi(context: PagesContext): Promise<Response> {
       memoryEnabled: settings.memory_enabled,
       workbooksCount: manifest.sources.length,
       readyCount,
-      chatsCount: convs.length,
+      chatsCount: ownerChatsCount,
     };
-    return jsonResponse(status);
+    return jsonResponse(
+      status,
+      200,
+      owner.setGuestCookie ? { 'Set-Cookie': owner.setGuestCookie } : undefined
+    );
   }
 
   if (path === '/api/network-origin' && method === 'GET') {
@@ -1056,22 +1073,31 @@ async function handleApi(context: PagesContext): Promise<Response> {
 
   // ---- CHATS & PUBLIC CHATBOX ATTACHMENTS ----
   if (path === '/api/chats' && method === 'GET') {
-    const [conversations, attachIndex] = await Promise.all([
+    const [allConversations, attachIndex, owner] = await Promise.all([
       loadChats(cfg),
       sbDownloadJson<Record<string, UploadRecord>>(cfg, cfg.chatsBucket, CHAT_ATTACH_INDEX_KEY).then((x) => x || {}).catch(() => ({} as Record<string, UploadRecord>)),
+      resolveChatOwner(cfg, request),
     ]);
-    const attachments = Object.entries(attachIndex || {}).map(([sid, info]) => ({
-      source_id: sid,
-      name: info.name,
-      path: info.remote_path || info.path || '',
-      added: info.added,
-      chunks: info.chunks,
-      exists: true,
-    }));
-    return jsonResponse({ conversations, attachments });
+    const conversations = allConversations.filter((c) => c.ownerId === owner.ownerKey);
+    const attachments = Object.entries(attachIndex || {})
+      .filter(([, info]) => Array.isArray(info.ownerIds) && info.ownerIds.includes(owner.ownerKey))
+      .map(([sid, info]) => ({
+        source_id: sid,
+        name: info.name,
+        path: info.remote_path || info.path || '',
+        added: info.added,
+        chunks: info.chunks,
+        exists: true,
+      }));
+    return jsonResponse(
+      { conversations, attachments },
+      200,
+      owner.setGuestCookie ? { 'Set-Cookie': owner.setGuestCookie } : undefined
+    );
   }
 
   if (path === '/api/chat/attachments' && method === 'POST') {
+    const owner = await resolveChatOwner(cfg, request);
     const form = await request.formData();
     const files = form.getAll('files').filter((f): f is File => typeof f !== 'string');
     if (!files.length) return errorJson('No files attached.', 400);
@@ -1088,6 +1114,8 @@ async function handleApi(context: PagesContext): Promise<Response> {
         const digest = (await sha256Hex(bytes)).slice(0, 16);
         const sid = `chatfile:${digest}`;
         if (index[sid]) {
+          const owners = Array.isArray(index[sid].ownerIds) ? index[sid].ownerIds! : [];
+          if (!owners.includes(owner.ownerKey)) index[sid].ownerIds = [...owners, owner.ownerKey];
           ids.push(sid);
           messages.push(`${index[sid].name} attached.`);
           continue;
@@ -1113,7 +1141,13 @@ async function handleApi(context: PagesContext): Promise<Response> {
           sbUploadBytes(cfg, cfg.chatsBucket, rKey, bytes, guessContentType(name)),
           sbUploadJson(cfg, cfg.chatsBucket, `attachments/${digest}/chunks.json`, pts),
         ]);
-        index[sid] = { name, remote_path: rKey, added: nowTimestamp(), chunks: chunks.length };
+        index[sid] = {
+          name,
+          remote_path: rKey,
+          ownerIds: [owner.ownerKey],
+          added: nowTimestamp(),
+          chunks: chunks.length,
+        };
         ids.push(sid);
         messages.push(`${name} attached to chat.`);
       } catch (err) {
@@ -1122,34 +1156,45 @@ async function handleApi(context: PagesContext): Promise<Response> {
     }
 
     await sbUploadJson(cfg, cfg.chatsBucket, CHAT_ATTACH_INDEX_KEY, index);
-    return jsonResponse({ ids, messages, errors });
+    return jsonResponse(
+      { ids, messages, errors },
+      200,
+      owner.setGuestCookie ? { 'Set-Cookie': owner.setGuestCookie } : undefined
+    );
   }
 
   if (path === '/api/chats' && method === 'DELETE') {
-    await saveChats(cfg, []);
-    return jsonResponse({ ok: true });
+    const owner = await resolveChatOwner(cfg, request);
+    const remaining = (await loadChats(cfg)).filter((c) => c.ownerId !== owner.ownerKey);
+    await saveChats(cfg, remaining);
+    return jsonResponse(
+      { ok: true },
+      200,
+      owner.setGuestCookie ? { 'Set-Cookie': owner.setGuestCookie } : undefined
+    );
   }
 
   const renameMatch = path.match(/^\/api\/chats\/([^/]+)\/rename$/);
   if (renameMatch && method === 'POST') {
+    const owner = await resolveChatOwner(cfg, request);
     const id = decodeURIComponent(renameMatch[1]);
     const body = (await request.json().catch(() => ({}))) as { title?: string };
     const title = makeTitle(String(body.title || ''));
     if (!title) return errorJson('Title is required.', 400);
     const convs = await loadChats(cfg);
-    const target = convs.find((c) => c.id === id);
-    if (target) {
-      target.title = title;
-      await saveChats(cfg, convs);
-    }
+    const target = convs.find((c) => c.id === id && c.ownerId === owner.ownerKey);
+    if (!target) return errorJson('Conversation not found.', 404);
+    target.title = title;
+    await saveChats(cfg, convs);
     return jsonResponse({ ok: true, title });
   }
 
   const retryMatch = path.match(/^\/api\/chats\/([^/]+)\/retry$/);
   if (retryMatch && method === 'POST') {
+    const owner = await resolveChatOwner(cfg, request);
     const id = decodeURIComponent(retryMatch[1]);
     const convs = await loadChats(cfg);
-    const target = convs.find((c) => c.id === id);
+    const target = convs.find((c) => c.id === id && c.ownerId === owner.ownerKey);
     if (!target || target.turns.length === 0) return errorJson('No turn to retry.', 404);
     const popped = target.turns.pop()!;
     await saveChats(cfg, convs);
@@ -1158,6 +1203,7 @@ async function handleApi(context: PagesContext): Promise<Response> {
 
   const attachMatch = path.match(/^\/api\/chats\/([^/]+)\/attach$/);
   if (attachMatch && method === 'POST') {
+    const owner = await resolveChatOwner(cfg, request);
     const convId = decodeURIComponent(attachMatch[1]);
     const body = (await request.json().catch(() => ({}))) as { fileIds?: string[] };
     const fileIds = Array.isArray(body.fileIds) ? body.fileIds : [];
@@ -1167,6 +1213,10 @@ async function handleApi(context: PagesContext): Promise<Response> {
       sbDownloadJson<Record<string, UploadRecord>>(cfg, cfg.chatsBucket, CHAT_ATTACH_INDEX_KEY).then((x) => x || {}),
       loadChats(cfg),
     ]);
+    const existingConv = convs.find((c) => c.id === convId);
+    if (existingConv && existingConv.ownerId !== owner.ownerKey) {
+      return errorJson('Conversation not found.', 404);
+    }
     const merged: Record<string, UploadRecord> = { ...kbIdx, ...chatIdx };
     const validIds = fileIds.filter((fid) => Boolean(merged[fid]));
     if (!validIds.length) return errorJson('Attached files were not found.', 400);
@@ -1179,10 +1229,11 @@ async function handleApi(context: PagesContext): Promise<Response> {
       meta: { files: validIds },
       time: nowTimestamp(),
     };
-    let conv = convs.find((c) => c.id === convId);
+    let conv = existingConv;
     if (!conv) {
       conv = {
         id: convId,
+        ownerId: owner.ownerKey,
         title: makeTitle(turn.question),
         created: nowTimestamp(),
         updated: nowTimestamp(),
@@ -1195,13 +1246,18 @@ async function handleApi(context: PagesContext): Promise<Response> {
     conv.turns.push(turn);
     conv.updated = nowTimestamp();
     await saveChats(cfg, convs);
-    return jsonResponse({ conversation: conv, fileIds: validIds });
+    return jsonResponse(
+      { conversation: conv, fileIds: validIds },
+      200,
+      owner.setGuestCookie ? { 'Set-Cookie': owner.setGuestCookie } : undefined
+    );
   }
 
   const chatDeleteMatch = path.match(/^\/api\/chats\/([^/]+)$/);
   if (chatDeleteMatch && method === 'DELETE') {
+    const owner = await resolveChatOwner(cfg, request);
     const id = decodeURIComponent(chatDeleteMatch[1]);
-    const convs = (await loadChats(cfg)).filter((c) => c.id !== id);
+    const convs = (await loadChats(cfg)).filter((c) => !(c.id === id && c.ownerId === owner.ownerKey));
     await saveChats(cfg, convs);
     return jsonResponse({ ok: true });
   }

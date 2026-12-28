@@ -74,6 +74,7 @@ export interface ChatTurn {
 
 export interface Conversation {
   id: string;
+  ownerId?: string;
   title: string;
   created: string;
   updated: string;

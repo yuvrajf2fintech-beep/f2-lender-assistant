@@ -45,6 +45,7 @@ import {
   logoutRequest,
   registerUser,
   requireAuth,
+  resolveChatOwner,
   setSessionCookie,
 } from './server/auth.ts';
 import { deleteUpload, deleteUploadsByCategory, deleteUploadsPermanent, ingestFile } from './server/ingest.ts';
@@ -128,11 +129,12 @@ function sendSse(res: express.Response, event: string, data: unknown) {
   res.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
 }
 
-function getSystemStatus(): SystemStatus {
+function getSystemStatus(ownerKey?: string): SystemStatus {
   const cfg = makeCfg();
   const sources = discoverSources();
   const ready = sources.filter((s) => loadKb(s.source_id) !== null);
-  const convs = loadConversations();
+  const allConvs = loadConversations();
+  const convs = ownerKey ? allConvs.filter((c) => c.ownerId === ownerKey) : allConvs;
   const totalVectors = getTotalVectors();
 
   let problem: string | null = null;
@@ -157,7 +159,8 @@ function getSystemStatus(): SystemStatus {
 // =====================================================
 
 app.get('/api/auth/me', (req, res) => {
-  res.json({ user: getAuthUser(req) });
+  const owner = resolveChatOwner(req, res);
+  res.json({ user: owner.user });
 });
 
 app.post('/api/auth/register', (req, res) => {
@@ -190,8 +193,9 @@ app.post('/api/auth/logout', (req, res) => {
 // SYSTEM & STATUS
 // =====================================================
 
-app.get('/api/status', (_req, res) => {
-  res.json(getSystemStatus());
+app.get('/api/status', (req, res) => {
+  const owner = resolveChatOwner(req, res);
+  res.json(getSystemStatus(owner.ownerKey));
 });
 
 app.get('/api/partners', async (_req, res) => {
@@ -687,10 +691,11 @@ app.get('/share/chat/:id', async (req, res) => {
 </html>`);
 });
 
-app.get('/api/chats', async (_req, res) => {
+app.get('/api/chats', async (req, res) => {
+  const owner = resolveChatOwner(req, res);
   await syncChatsFromSupabase(CHATS_FILE).catch(() => {});
-  const conversations = loadConversations();
-  const attachments = listChatAttachmentEntries();
+  const conversations = loadConversations().filter((c) => c.ownerId === owner.ownerKey);
+  const attachments = listChatAttachmentEntries(owner.ownerKey);
   res.json({ conversations, attachments });
 });
 
@@ -726,9 +731,10 @@ app.post(
     const messages: string[] = [];
     const errors: string[] = [];
 
+    const owner = resolveChatOwner(req, res);
     for (const f of files) {
       try {
-        const result = await ingestChatAttachment(f.originalname, f.buffer);
+        const result = await ingestChatAttachment(f.originalname, f.buffer, owner.ownerKey);
         ids.push(result.sourceId);
         messages.push(result.message);
       } catch (err) {
@@ -740,6 +746,7 @@ app.post(
 );
 
 app.post('/api/chats/:id/rename', async (req, res) => {
+  const owner = resolveChatOwner(req, res);
   const id = req.params.id;
   const title = makeTitle(String(req.body?.title || ''));
   if (!title) {
@@ -748,35 +755,42 @@ app.post('/api/chats/:id/rename', async (req, res) => {
   }
   await syncChatsFromSupabase(CHATS_FILE).catch(() => {});
   const convs = loadConversations();
-  const target = convs.find((c) => c.id === id);
-  if (target) {
-    target.title = title;
-    saveConversations(convs);
-    await flushSupabaseSync();
+  const target = convs.find((c) => c.id === id && c.ownerId === owner.ownerKey);
+  if (!target) {
+    res.status(404).json({ error: 'Conversation not found.' });
+    return;
   }
+  target.title = title;
+  saveConversations(convs);
+  await flushSupabaseSync();
   res.json({ ok: true, title });
 });
 
 app.delete('/api/chats/:id', async (req, res) => {
+  const owner = resolveChatOwner(req, res);
   const id = req.params.id;
   await syncChatsFromSupabase(CHATS_FILE).catch(() => {});
-  const convs = loadConversations().filter((c) => c.id !== id);
+  const convs = loadConversations().filter((c) => !(c.id === id && c.ownerId === owner.ownerKey));
   saveConversations(convs);
   await flushSupabaseSync();
   res.json({ ok: true });
 });
 
-app.delete('/api/chats', async (_req, res) => {
-  saveConversations([]);
+app.delete('/api/chats', async (req, res) => {
+  const owner = resolveChatOwner(req, res);
+  await syncChatsFromSupabase(CHATS_FILE).catch(() => {});
+  const remaining = loadConversations().filter((c) => c.ownerId !== owner.ownerKey);
+  saveConversations(remaining);
   await flushSupabaseSync();
   res.json({ ok: true });
 });
 
 app.post('/api/chats/:id/retry', async (req, res) => {
+  const owner = resolveChatOwner(req, res);
   const id = req.params.id;
   await syncChatsFromSupabase(CHATS_FILE).catch(() => {});
   const convs = loadConversations();
-  const target = convs.find((c) => c.id === id);
+  const target = convs.find((c) => c.id === id && c.ownerId === owner.ownerKey);
   if (!target || target.turns.length === 0) {
     res.status(404).json({ error: 'No turn to retry.' });
     return;
@@ -788,6 +802,7 @@ app.post('/api/chats/:id/retry', async (req, res) => {
 });
 
 app.post('/api/chats/:id/attach', async (req, res) => {
+  const owner = resolveChatOwner(req, res);
   const convId = req.params.id;
   const fileIds = Array.isArray(req.body?.fileIds) ? (req.body.fileIds as string[]) : [];
   if (!fileIds.length) {
@@ -839,11 +854,17 @@ app.post('/api/chats/:id/attach', async (req, res) => {
     time: nowTimestamp(),
   };
 
+  await syncChatsFromSupabase(CHATS_FILE).catch(() => {});
   const convs = loadConversations();
   let conv = convs.find((c) => c.id === convId);
+  if (conv && conv.ownerId !== owner.ownerKey) {
+    res.status(404).json({ error: 'Conversation not found.' });
+    return;
+  }
   if (!conv) {
     conv = {
       id: convId || crypto.randomUUID().replace(/-/g, '').slice(0, 12),
+      ownerId: owner.ownerKey,
       title: makeTitle(turn.question),
       created: nowTimestamp(),
       updated: nowTimestamp(),
@@ -862,6 +883,7 @@ app.post('/api/chats/:id/attach', async (req, res) => {
 });
 
 app.post('/api/chat/ask', async (req, res) => {
+  const owner = resolveChatOwner(req, res);
   initSse(res);
   try {
     const convId = String(req.body?.conversationId || crypto.randomUUID().replace(/-/g, '').slice(0, 12));
@@ -885,9 +907,15 @@ app.post('/api/chat/ask', async (req, res) => {
     await syncChatsFromSupabase(CHATS_FILE).catch(() => {});
     const convs = loadConversations();
     let conv: Conversation | undefined = convs.find((c) => c.id === convId);
+    if (conv && conv.ownerId !== owner.ownerKey) {
+      sendSse(res, 'error', { message: 'Conversation not found.' });
+      res.end();
+      return;
+    }
     if (!conv) {
       conv = {
         id: convId,
+        ownerId: owner.ownerKey,
         title: makeTitle(question),
         created: nowTimestamp(),
         updated: nowTimestamp(),
@@ -934,7 +962,8 @@ app.post('/api/chat/ask', async (req, res) => {
         }
         try {
           if (assistant.loadConfig().learning_enabled && assistant.countTurn()) {
-            const added = await assistant.reviewConversations(convs, (p) => askNvidiaText(cfg, p, 600));
+            const ownConvs = convs.filter((c) => c.ownerId === owner.ownerKey);
+            const added = await assistant.reviewConversations(ownConvs, (p) => askNvidiaText(cfg, p, 600));
             if (added > 0) {
               sendSse(res, 'toast', {
                 message: `${added} learning suggestion(s) waiting for approval on the Assistant page.`,

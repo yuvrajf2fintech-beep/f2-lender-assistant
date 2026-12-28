@@ -113,33 +113,11 @@ export default function App() {
     setAuthModalOpen(true);
   }, []);
 
-  const handleAuthenticated = useCallback(
-    (user: AuthUser, mode: 'login' | 'register') => {
-      setAuthUser(user);
-      setAuthModalOpen(false);
-      setAuthModalReason('');
-      pushToast(
-        mode === 'register'
-          ? `Account created. Welcome, ${user.name}!`
-          : `Signed in as ${user.name}.`,
-        'success'
-      );
-    },
-    [pushToast]
-  );
-
-  const handleLogout = useCallback(async () => {
-    try {
-      await api.logout();
-      setAuthUser(null);
-      pushToast('Signed out.', 'info');
-    } catch (err) {
-      pushToast(err instanceof Error ? err.message : String(err), 'error');
-    }
-  }, [pushToast]);
-
   const refreshAll = useCallback(async () => {
-    const [st, srcRes, chatRes, asstRes, setRes, partnerRes, meRes] = await Promise.all([
+    // Resolve auth/guest identity cookie first so parallel calls share the exact same owner cookie
+    const meRes = await api.getMe().catch(() => ({ user: null }));
+    setAuthUser(meRes.user);
+    const [st, srcRes, chatRes, asstRes, setRes, partnerRes] = await Promise.all([
       api.getStatus(),
       api.getSources(),
       api.getChats(),
@@ -150,9 +128,7 @@ export default function App() {
         pushToast('Restart the app server (npm run dev) so live Banking Partners KB sync is active.', 'error');
         return null;
       }),
-      api.getMe().catch(() => ({ user: null })),
     ]);
-    setAuthUser(meRes.user);
     setStatus(st);
     setSources(srcRes.sources);
     setUploads(srcRes.uploads);
@@ -170,7 +146,36 @@ export default function App() {
       setPartners(mergePartnersWithLiveKb(partnerRes.partners));
       setKbSyncedAt(partnerRes.syncedAt);
     }
-  }, []);
+  }, [pushToast]);
+
+  const handleAuthenticated = useCallback(
+    async (user: AuthUser, mode: 'login' | 'register') => {
+      setAuthUser(user);
+      setAuthModalOpen(false);
+      setAuthModalReason('');
+      setActiveChatId(makeLocalId());
+      await refreshAll().catch(() => {});
+      pushToast(
+        mode === 'register'
+          ? `Account created. Welcome, ${user.name}!`
+          : `Signed in as ${user.name}.`,
+        'success'
+      );
+    },
+    [pushToast, refreshAll]
+  );
+
+  const handleLogout = useCallback(async () => {
+    try {
+      await api.logout();
+      setAuthUser(null);
+      setActiveChatId(makeLocalId());
+      await refreshAll().catch(() => {});
+      pushToast('Signed out.', 'info');
+    } catch (err) {
+      pushToast(err instanceof Error ? err.message : String(err), 'error');
+    }
+  }, [pushToast, refreshAll]);
 
   const refreshLatestKb = useCallback(async () => {
     const syncRes = await api.refreshSources();

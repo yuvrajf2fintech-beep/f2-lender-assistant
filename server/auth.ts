@@ -6,7 +6,9 @@ import { atomicWriteJson, nowTimestamp, safeReadJson } from './storage.ts';
 
 export const AUTH_FILE = path.resolve(process.cwd(), 'auth.json');
 export const SESSION_COOKIE_NAME = 'f2_session';
+export const GUEST_COOKIE_NAME = 'f2_guest_id';
 const SESSION_TTL_MS = 7 * 24 * 60 * 60 * 1000; // 7 days
+const GUEST_TTL_SEC = 365 * 24 * 60 * 60; // 1 year
 
 interface StoredUser {
   id: string;
@@ -140,6 +142,32 @@ export function clearSessionCookie(req: express.Request, res: express.Response) 
   ];
   if (isSecureRequest(req)) parts.push('Secure');
   res.append('Set-Cookie', parts.join('; '));
+}
+
+export function resolveChatOwner(req: express.Request, res: express.Response): {
+  ownerKey: string;
+  user: AuthUser | null;
+} {
+  const user = getAuthUser(req);
+  if (user) {
+    return { ownerKey: `user:${user.id}`, user };
+  }
+  const cookies = parseCookies(req.headers.cookie);
+  const existing = (cookies[GUEST_COOKIE_NAME] || '').trim();
+  if (/^[a-f0-9]{16,64}$/i.test(existing)) {
+    return { ownerKey: `guest:${existing}`, user: null };
+  }
+  const freshId = crypto.randomBytes(16).toString('hex');
+  const parts = [
+    `${GUEST_COOKIE_NAME}=${encodeURIComponent(freshId)}`,
+    'Path=/',
+    `Max-Age=${GUEST_TTL_SEC}`,
+    'HttpOnly',
+    'SameSite=Lax',
+  ];
+  if (isSecureRequest(req)) parts.push('Secure');
+  res.append('Set-Cookie', parts.join('; '));
+  return { ownerKey: `guest:${freshId}`, user: null };
 }
 
 function getRawTokenFromReq(req: express.Request): string | null {
