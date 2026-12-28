@@ -12,6 +12,7 @@ import type {
   SystemStatus,
 } from '../../src/types';
 import { classifySourceCategory, resolveSourceCategory } from '../../src/sourceCategory';
+import { isBankingPartnersPrompt } from '../../src/bankingPartners';
 import {
   buildClearSessionCookie,
   buildSessionCookie,
@@ -324,6 +325,80 @@ function buildSystemPrompt(acfg: AssistantConfig): string {
   return lines.join('\n');
 }
 
+const LOAN_TYPE_OPTIONS: string[] = [
+  'Professional Loan',
+  'Personal Loan',
+  'Business Loan',
+  'Doctor Loan',
+  'OD / DOD',
+  'Home Loan / LAP',
+  'All Loan Types',
+];
+
+const LOAN_TYPE_PATTERNS: Array<{ canonical: string; rx: RegExp }> = [
+  { canonical: 'Professional Loan', rx: /(?:^|[^a-z0-9])(professional[\s_-]*loans?|prof(?:essional)?[\s_-]*programme|degree[\s_-]*programme)(?:[^a-z0-9]|$)/i },
+  { canonical: 'Doctor Loan', rx: /(?:^|[^a-z0-9])(doctor[\s_-]*loans?|sep[\s_-]*doctor)(?:[^a-z0-9]|$)/i },
+  { canonical: 'Personal Loan', rx: /(?:^|[^a-z0-9])(personal[\s_-]*loans?|pl[\s_-]*loan)(?:[^a-z0-9]|$)/i },
+  { canonical: 'Business Loan', rx: /(?:^|[^a-z0-9])(business[\s_-]*loans?|bl[\s_-]*loan|senp[\s_-]*business)(?:[^a-z0-9]|$)/i },
+  { canonical: 'OD / DOD', rx: /(?:^|[^a-z0-9])(overdraft|drop[\s-]?line[\s_-]*od|hybrid[\s_-]*od|dod|gst[\s_-]*od|od[\s_-]*loan)(?:[^a-z0-9]|$)/i },
+  { canonical: 'Home Loan / LAP', rx: /(?:^|[^a-z0-9])(home[\s_-]*loans?|housing[\s_-]*loans?|loan[\s_-]*against[\s_-]*property|lap)(?:[^a-z0-9]|$)/i },
+  { canonical: 'Education Loan', rx: /(?:^|[^a-z0-9])education[\s_-]*loans?(?:[^a-z0-9]|$)/i },
+  { canonical: 'Car Refinance', rx: /(?:^|[^a-z0-9])(?:car|auto|vehicle)[\s_-]*refinanc(?:e|ing)(?:[^a-z0-9]|$)/i },
+  { canonical: 'Auto Loan', rx: /(?:^|[^a-z0-9])(auto|car)[\s_-]*loans?(?:[^a-z0-9]|$)/i },
+  { canonical: 'Professional Loan', rx: /(?:^|[^a-z0-9])degree[\s_-]*basis\*?(?:[^a-z0-9]|$)/i },
+  { canonical: 'All Loan Types', rx: /(?:^|[^a-z0-9])(?:all[\s_-]*(?:the[\s_-]*)?(?:loan[\s_-]*types|loans|available[\s_-]*policies|bank[\s_-]*policies|lender[\s_-]*policies|policies)|every[\s_-]*(?:bank[\s_-]*)?policy)(?:[^a-z0-9]|$)/i },
+];
+
+function extractLoanType(text: string): string | null {
+  const raw = (text || '').trim();
+  if (!raw) return null;
+  for (const item of LOAN_TYPE_PATTERNS) {
+    if (item.rx.test(raw)) return item.canonical;
+  }
+  return null;
+}
+
+function isInterestRateTableQuery(text: string): boolean {
+  const q = (text || '').toLowerCase();
+  if (!q) return false;
+  const asksRate = /\b(interest\s*rates?|avg\.?\s*(?:bank\s*)?(?:interest|rates?|roi)|average\s*(?:bank\s*)?(?:interest|rates?|roi)|rate\s*of\s*interest|roi)\b/i.test(q);
+  if (!asksRate) return false;
+  const hasCamOrBorrowerCue = /(?:^|[^a-z0-9])(cam|appraisal|cibil|vintage|turnover|income|abb|borrower|applicant|proceed|recommend|suggest|eligible|eligibility)\b/i.test(q);
+  return !hasCamOrBorrowerCue;
+}
+
+function isPolicyOrEligibilityQuestion(text: string): boolean {
+  const q = (text || '').toLowerCase();
+  return /\b(polic(?:y|ies)|eligib(?:le|ility)|recommend|suggest|lenders?\s+(?:for|match|check|accept|allow)|cibil|foir|vintage|turnover|degree\s*basis|cam|appraisal|document|audit|compare|criteria|norm|check\s+profile|best\s+(?:bank|lender))\b/i.test(q);
+}
+
+function isGreetingMessage(text: string): string | null {
+  const q = (text || '').trim().toLowerCase().replace(/[!.,?]+$/g, '');
+  if (/^(hi|hello|hey|good morning|good afternoon|good evening|hii+|hola)$/.test(q)) {
+    return 'Hello! I am **F2 Lender Assistant**. Ask me about lender policies, eligibility checks, interest rates, banking partners, or attach a borrower CAM file to evaluate.';
+  }
+  return null;
+}
+
+function summarizeKbLoanTypes(sources: SourceInfo[]): string[] {
+  const counts = new Map<string, number>();
+  for (const s of sources) {
+    const cat = s.category ?? classifySourceCategory(s.file_name);
+    if (cat !== 'policy' && cat !== 'other') continue;
+    const found = new Set<string>();
+    for (const item of LOAN_TYPE_PATTERNS) {
+      if (item.canonical !== 'All Loan Types' && item.rx.test(s.file_name)) {
+        found.add(item.canonical);
+      }
+    }
+    if (found.size === 0) found.add('Professional Loan');
+    for (const t of found) counts.set(t, (counts.get(t) || 0) + 1);
+  }
+  return Array.from(counts.entries())
+    .sort((a, b) => b[1] - a[1])
+    .map(([t, n]) => `${t} (${n} file${n > 1 ? 's' : ''})`);
+}
+
 async function handleChatAsk(context: PagesContext, cfg: SbConfig): Promise<Response> {
   const body = (await context.request.json().catch(() => ({}))) as {
     conversationId?: string;
@@ -361,217 +436,322 @@ async function handleChatAsk(context: PagesContext, cfg: SbConfig): Promise<Resp
     convs.push(conv);
   }
 
-  const { readable, writable } = new TransformStream();
-  const writer = writable.getWriter();
   const encoder = new TextEncoder();
-  const send = async (event: string, data: unknown) => {
-    await writer.write(encoder.encode(buildSseEvent(event, data)));
-  };
-
-  const work = (async () => {
-    try {
-      if (!apiKey) {
-        await send('error', { message: 'NVIDIA_API_KEY is not configured in Cloudflare Pages environment secrets.' });
-        return;
-      }
-
-      await send('status', { message: 'Loading Knowledge Base digests from Supabase Storage...' });
-      const manifest = await loadManifest(cfg);
-      const allSources = manifest.sources || [];
-      const selectedSet = new Set((scope.sources || []).filter(Boolean));
-      const candidateSources =
-        scope.mode === 'book' && scope.source
-          ? allSources.filter((s) => s.source_id === scope.source)
-          : scope.mode === 'sheet' && scope.source
-          ? allSources.filter((s) => s.source_id === scope.source)
-          : scope.mode === 'quick' && selectedSet.size > 0 && !scope.useLatestKb
-          ? allSources.filter((s) => selectedSet.has(s.source_id))
-          : allSources;
-
-      const queryTokens = Array.from(
-        new Set(
-          question
-            .toLowerCase()
-            .split(/[^a-z0-9]+/)
-            .filter((t) => t.length >= 3 && !['the', 'and', 'for', 'with', 'what', 'which', 'are', 'our', 'can', 'from', 'that', 'this', 'about', 'loan', 'loans'].includes(t))
-        )
-      );
-
-      const ranked = [...(candidateSources.length ? candidateSources : allSources)]
-        .sort((a, b) => scoreSourceRelevance(b, queryTokens) - scoreSourceRelevance(a, queryTokens))
-        .slice(0, scope.mode === 'book' || scope.mode === 'sheet' ? 1 : 8);
-
-      const digestParts: string[] = [];
-      let totalChars = 0;
-      const maxDigestBudget = 90_000;
-
-      const loadedDigests = await Promise.all(
-        ranked.map(async (s) => {
-          const key = await kbDigestObjectKey(s.source_id);
-          const kb = await sbDownloadJson<KnowledgeBaseData>(cfg, cfg.kbBucket, key).catch(() => null);
-          return { s, kb };
-        })
-      );
-
-      for (const { s, kb } of loadedDigests) {
-        if (!kb?.workbook_digest) continue;
-        if (totalChars >= maxDigestBudget) break;
-        const header = `\n### SOURCE: ${s.file_name} (${s.category || classifySourceCategory(s.file_name)})\n`;
-        let bodyText = kb.workbook_digest;
-        if (scope.mode === 'sheet' && scope.sheet && kb.sheets?.[scope.sheet]?.digest) {
-          bodyText = kb.sheets[scope.sheet].digest;
-        }
-        const remaining = maxDigestBudget - totalChars;
-        const sliced = bodyText.length > remaining ? bodyText.slice(0, remaining) + '\n...[truncated]' : bodyText;
-        digestParts.push(header + sliced);
-        totalChars += sliced.length;
-      }
-
-      // Include attached chat files (chatfile:* from chats bucket)
-      const attachedIds = Array.from(new Set([...(scope.files || []), ...explicitAttached]));
-      const attachParts: string[] = [];
-      for (const fid of attachedIds) {
-        if (fid.startsWith('chatfile:')) {
-          const digest = fid.slice('chatfile:'.length).trim();
-          const pts = await sbDownloadJson<ChunkPoint[]>(cfg, cfg.chatsBucket, `attachments/${digest}/chunks.json`).catch(() => null);
-          if (pts && pts.length > 0) {
-            const txt = pts.map((p) => `[${p.payload.sheet_name}]\n${p.payload.text}`).join('\n\n').slice(0, 30_000);
-            attachParts.push(`\n### ATTACHED FILE: ${pts[0].payload.file_name}\n${txt}`);
-          }
-        } else {
-          const key = await kbDigestObjectKey(fid);
-          const kb = await sbDownloadJson<KnowledgeBaseData>(cfg, cfg.kbBucket, key).catch(() => null);
-          if (kb?.workbook_digest) {
-            attachParts.push(`\n### ATTACHED FILE: ${kb.file_name}\n${kb.workbook_digest.slice(0, 30_000)}`);
-          }
-        }
-      }
-
-      const partnersSnap = await sbDownloadJson<{ partners?: Array<{ id: string; loanRange?: string; minInterestRate?: string; avgInterestRate?: string; policyRoiDetails?: string; cibilRule?: string; misApps?: number; misDisbursed?: number }> }>(
-        cfg,
-        cfg.kbBucket,
-        PARTNERS_SNAPSHOT_KEY
-      ).catch(() => null);
-      const partnerSummary = (partnersSnap?.partners || [])
-        .map(
-          (p) =>
-            `- ${p.id}: Range=${p.loanRange || '—'}, MinROI=${p.minInterestRate || '—'}, AvgROI=${p.avgInterestRate || '—'}, PolicyROI=${p.policyRoiDetails || '—'}, CIBIL=${p.cibilRule || '—'}, MIS Apps=${p.misApps ?? 0}, Disb=${p.misDisbursed ?? 0}`
-        )
-        .join('\n');
-
-      const historyBlock = conv!.turns
-        .slice(-Math.max(1, settings.memory_turns || 6))
-        .map((t) => `User: ${t.question}\nAssistant: ${t.answer.slice(0, 1500)}`)
-        .join('\n\n');
-
-      const manifestLines = allSources
-        .map((s) => `- ${s.file_name} [${s.category || classifySourceCategory(s.file_name)}] (${s.chunks} chunks, ${s.kb_status})`)
-        .join('\n');
-
-      const userPrompt = [
-        scope.loanType ? `Requested Loan Type: ${scope.loanType}` : '',
-        `## Knowledge Base Manifest (${allSources.length} files)\n${manifestLines}`,
-        partnerSummary ? `## Live Banking Partners Summary\n${partnerSummary}` : '',
-        attachParts.length ? `## Attached Files in This Chat\n${attachParts.join('\n')}` : '',
-        digestParts.length ? `## Retrieved Knowledge Base Digests\n${digestParts.join('\n')}` : '',
-        historyBlock ? `## Recent Conversation Memory\n${historyBlock}` : '',
-        `## User Question\n${question}`,
-      ]
-        .filter(Boolean)
-        .join('\n\n');
-
-      await send('status', {
-        message: `Checked ${loadedDigests.filter((d) => d.kb).length} KB digest(s)${attachParts.length ? ` + ${attachParts.length} attached file(s)` : ''}. Generating answer...`,
-      });
-
-      const model = settings.model || DEFAULT_MODEL;
-      const aiRes = await fetch(`${NVIDIA_BASE_URL}/chat/completions`, {
-        method: 'POST',
-        headers: {
-          Authorization: `Bearer ${apiKey}`,
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify({
-          model,
-          stream: true,
-          temperature: 0.2,
-          max_tokens: Math.min(8192, Math.max(512, settings.final_tokens || 4096)),
-          messages: [
-            { role: 'system', content: buildSystemPrompt(acfg) },
-            { role: 'user', content: userPrompt },
-          ],
-        }),
-      });
-
-      if (!aiRes.ok || !aiRes.body) {
-        const errBody = await aiRes.text().catch(() => '');
-        await send('error', { message: `AI API error (HTTP ${aiRes.status}): ${errBody.slice(0, 300)}` });
-        return;
-      }
-
-      const reader = aiRes.body.getReader();
-      const decoder = new TextDecoder();
-      let buf = '';
-      let fullAnswer = '';
-
-      while (true) {
-        const { done, value } = await reader.read();
-        if (done) break;
-        buf += decoder.decode(value, { stream: true });
-        const lines = buf.split('\n');
-        buf = lines.pop() || '';
-        for (const line of lines) {
-          const trimmed = line.trim();
-          if (!trimmed.startsWith('data:')) continue;
-          const payload = trimmed.slice(5).trim();
-          if (payload === '[DONE]') continue;
-          try {
-            const parsed = JSON.parse(payload) as {
-              choices?: Array<{ delta?: { content?: string } }>;
-            };
-            const delta = parsed.choices?.[0]?.delta?.content || '';
-            if (delta) {
-              fullAnswer += delta;
-              await send('token', { text: delta });
-            }
-          } catch {
-            // ignore partial SSE line
-          }
-        }
-      }
-
-      if (acfg.show_disclaimer && acfg.disclaimer && !fullAnswer.includes(acfg.disclaimer)) {
-        const disc = `\n\n---\n*${acfg.disclaimer}*`;
-        fullAnswer += disc;
-        await send('token', { text: disc });
-      }
-
-      const turn: ChatTurn = {
-        question,
-        standalone: question,
-        answer: fullAnswer || 'No response generated.',
-        mode: attachedIds.length > 0 ? 'Attached files + KB' : scope.mode === 'quick' ? 'Quick Ask' : scope.mode === 'search' ? 'Deep search' : scope.mode,
-        meta: {
-          ...(attachedIds.length > 0 ? { files: attachedIds } : {}),
-          note: `Supabase KB: ${loadedDigests.filter((d) => d.kb).length} digest(s)`,
-        },
-        time: nowTimestamp(),
-        scope,
+  const readable = new ReadableStream({
+    async start(controller) {
+      const send = (event: string, data: unknown) => {
+        controller.enqueue(encoder.encode(buildSseEvent(event, data)));
       };
-      conv!.turns.push(turn);
-      conv!.updated = nowTimestamp();
-      if (!conv!.title) conv!.title = makeTitle(question);
-      await saveChats(cfg, convs);
+      try {
+        // 1. Instant reply for simple greetings
+        const instant = isGreetingMessage(question);
+        if (instant && explicitAttached.length === 0 && !(scope.files || []).length) {
+          send('token', { text: instant });
+          const turn: ChatTurn = {
+            question,
+            standalone: question,
+            answer: instant,
+            mode: 'Assistant',
+            meta: {},
+            time: nowTimestamp(),
+            scope,
+          };
+          conv!.turns.push(turn);
+          conv!.updated = nowTimestamp();
+          await saveChats(cfg, convs);
+          send('done', { conversation: conv, turn, maskedSecret: false });
+          return;
+        }
 
-      await send('done', { conversation: conv, turn, maskedSecret: false });
-    } catch (err) {
-      await send('error', { message: err instanceof Error ? err.message : String(err) });
-    } finally {
-      await writer.close();
-    }
-  })();
+        if (!apiKey) {
+          send('error', { message: 'NVIDIA_API_KEY is not configured in Cloudflare Pages environment secrets.' });
+          return;
+        }
 
-  context.waitUntil(work);
+        send('status', { message: 'Loading Knowledge Base metadata from Supabase Storage...' });
+        const manifest = await loadManifest(cfg);
+        const allSources = manifest.sources || [];
+
+        // Carry over pending Loan Type clarification if user is replying to it
+        let effectiveQuestion = question;
+        let attachedIds = Array.from(new Set([...(scope.files || []), ...explicitAttached]));
+        let explicitLoanType = (scope.loanType || '').trim() || extractLoanType(question) || undefined;
+        const prevTurn = conv!.turns.length > 0 ? conv!.turns[conv!.turns.length - 1] : null;
+        const pendingClarification = prevTurn?.meta?.loanTypePrompt;
+
+        if (pendingClarification) {
+          const replyLoanType = extractLoanType(question) || (scope.loanType || '').trim();
+          const wordCount = question.trim().split(/\s+/).length;
+          if (replyLoanType && wordCount <= 10) {
+            explicitLoanType = replyLoanType;
+            effectiveQuestion = `${pendingClarification.originalQuestion} (Requested Loan Type: ${replyLoanType})`;
+            if (pendingClarification.attachedFileIds?.length) {
+              attachedIds = Array.from(new Set([...attachedIds, ...pendingClarification.attachedFileIds]));
+            }
+          }
+        }
+
+        // Ask which type of loan before checking policies / CAM / eligibility when not yet specified
+        const isPolicyOrCamFlow = attachedIds.length > 0 || isPolicyOrEligibilityQuestion(effectiveQuestion);
+        if (
+          !explicitLoanType &&
+          isPolicyOrCamFlow &&
+          !isBankingPartnersPrompt(question) &&
+          !isInterestRateTableQuery(question)
+        ) {
+          const kbTypes = summarizeKbLoanTypes(allSources);
+          const kbCoverageText = kbTypes.length > 0 ? kbTypes.join(', ') : 'Professional Loan policies';
+          const clarifyReply = [
+            'Before I look up the lender policies, **which type of loan** are you asking about?',
+            '',
+            '- Options: **Professional Loan**, **Personal Loan**, **Business Loan**, **Doctor Loan**, **OD / DOD**, **Home Loan / LAP**, or **All Loan Types**',
+            `- **Current Knowledge Base coverage**: ${kbCoverageText}. *(Confirming the loan type ensures I only apply policies matching that product—for **Professional Loan**, Cash income is excluded, Income (Other Than Cash) calculates FOIR, and **Degree Basis\\*** applies only to Professional Loan.)*`,
+          ].join('\n');
+
+          const analysisMeta = {
+            intent: attachedIds.length > 0 ? 'document_audit' : 'policy_lookup',
+            summaryLabel: 'Confirm loan type before policy lookup',
+            showPartnerCards: false,
+          };
+          send('analysis', { analysis: analysisMeta });
+          send('token', { text: clarifyReply });
+
+          const turn: ChatTurn = {
+            question,
+            standalone: question,
+            answer: clarifyReply,
+            mode: 'Loan Type Check',
+            meta: {
+              ...(attachedIds.length > 0 ? { files: attachedIds } : {}),
+              analysis: analysisMeta,
+              loanTypePrompt: {
+                originalQuestion: question,
+                attachedFileIds: attachedIds,
+                camDetectedLoanType: null,
+                availableLoanTypesInKb: kbTypes,
+                options: LOAN_TYPE_OPTIONS,
+              },
+            },
+            time: nowTimestamp(),
+            scope,
+          };
+          conv!.turns.push(turn);
+          conv!.updated = nowTimestamp();
+          if (!conv!.title) conv!.title = makeTitle(question);
+          await saveChats(cfg, convs);
+          send('done', { conversation: conv, turn, maskedSecret: false });
+          return;
+        }
+
+        const analysisMeta = {
+          intent: isBankingPartnersPrompt(effectiveQuestion) ? 'general_ai' : attachedIds.length > 0 ? 'eligibility_match' : 'policy_lookup',
+          loanType: explicitLoanType,
+          summaryLabel: explicitLoanType ? `Loan Type: ${explicitLoanType}` : 'Knowledge Base Query',
+          showPartnerCards: isBankingPartnersPrompt(effectiveQuestion),
+        };
+        send('analysis', { analysis: analysisMeta });
+        send('status', { message: 'Loading relevant Knowledge Base digests from Supabase Storage...' });
+
+        const selectedSet = new Set((scope.sources || []).filter(Boolean));
+        const candidateSources =
+          scope.mode === 'book' && scope.source
+            ? allSources.filter((s) => s.source_id === scope.source)
+            : scope.mode === 'sheet' && scope.source
+            ? allSources.filter((s) => s.source_id === scope.source)
+            : scope.mode === 'quick' && selectedSet.size > 0 && !scope.useLatestKb
+            ? allSources.filter((s) => selectedSet.has(s.source_id))
+            : allSources;
+
+        const queryTokens = Array.from(
+          new Set(
+            effectiveQuestion
+              .toLowerCase()
+              .split(/[^a-z0-9]+/)
+              .filter((t) => t.length >= 3 && !['the', 'and', 'for', 'with', 'what', 'which', 'are', 'our', 'can', 'from', 'that', 'this', 'about', 'loan', 'loans'].includes(t))
+          )
+        );
+
+        const ranked = [...(candidateSources.length ? candidateSources : allSources)]
+          .sort((a, b) => scoreSourceRelevance(b, queryTokens) - scoreSourceRelevance(a, queryTokens))
+          .slice(0, scope.mode === 'book' || scope.mode === 'sheet' ? 1 : 8);
+
+        const digestParts: string[] = [];
+        let totalChars = 0;
+        const maxDigestBudget = 90_000;
+
+        const loadedDigests = await Promise.all(
+          ranked.map(async (s) => {
+            const key = await kbDigestObjectKey(s.source_id);
+            const kb = await sbDownloadJson<KnowledgeBaseData>(cfg, cfg.kbBucket, key).catch(() => null);
+            return { s, kb };
+          })
+        );
+
+        for (const { s, kb } of loadedDigests) {
+          if (!kb?.workbook_digest) continue;
+          if (totalChars >= maxDigestBudget) break;
+          const header = `\n### SOURCE: ${s.file_name} (${s.category || classifySourceCategory(s.file_name)})\n`;
+          let bodyText = kb.workbook_digest;
+          if (scope.mode === 'sheet' && scope.sheet && kb.sheets?.[scope.sheet]?.digest) {
+            bodyText = kb.sheets[scope.sheet].digest;
+          }
+          const remaining = maxDigestBudget - totalChars;
+          const sliced = bodyText.length > remaining ? bodyText.slice(0, remaining) + '\n...[truncated]' : bodyText;
+          digestParts.push(header + sliced);
+          totalChars += sliced.length;
+        }
+
+        // Include attached chat files (chatfile:* from chats bucket)
+        const attachParts: string[] = [];
+        for (const fid of attachedIds) {
+          if (fid.startsWith('chatfile:')) {
+            const digest = fid.slice('chatfile:'.length).trim();
+            const pts = await sbDownloadJson<ChunkPoint[]>(cfg, cfg.chatsBucket, `attachments/${digest}/chunks.json`).catch(() => null);
+            if (pts && pts.length > 0) {
+              const txt = pts.map((p) => `[${p.payload.sheet_name}]\n${p.payload.text}`).join('\n\n').slice(0, 30_000);
+              attachParts.push(`\n### ATTACHED FILE: ${pts[0].payload.file_name}\n${txt}`);
+            }
+          } else {
+            const key = await kbDigestObjectKey(fid);
+            const kb = await sbDownloadJson<KnowledgeBaseData>(cfg, cfg.kbBucket, key).catch(() => null);
+            if (kb?.workbook_digest) {
+              attachParts.push(`\n### ATTACHED FILE: ${kb.file_name}\n${kb.workbook_digest.slice(0, 30_000)}`);
+            }
+          }
+        }
+
+        const partnersSnap = await sbDownloadJson<{ partners?: Array<{ id: string; loanRange?: string; minInterestRate?: string; avgInterestRate?: string; policyRoiDetails?: string; cibilRule?: string; misApps?: number; misDisbursed?: number }> }>(
+          cfg,
+          cfg.kbBucket,
+          PARTNERS_SNAPSHOT_KEY
+        ).catch(() => null);
+        const partnerSummary = (partnersSnap?.partners || [])
+          .map(
+            (p) =>
+              `- ${p.id}: Range=${p.loanRange || '—'}, MinROI=${p.minInterestRate || '—'}, AvgROI=${p.avgInterestRate || '—'}, PolicyROI=${p.policyRoiDetails || '—'}, CIBIL=${p.cibilRule || '—'}, MIS Apps=${p.misApps ?? 0}, Disb=${p.misDisbursed ?? 0}`
+          )
+          .join('\n');
+
+        const historyBlock = conv!.turns
+          .slice(-Math.max(1, settings.memory_turns || 6))
+          .map((t) => `User: ${t.question}\nAssistant: ${t.answer.slice(0, 1500)}`)
+          .join('\n\n');
+
+        const manifestLines = allSources
+          .map((s) => `- ${s.file_name} [${s.category || classifySourceCategory(s.file_name)}] (${s.chunks} chunks, ${s.kb_status})`)
+          .join('\n');
+
+        const userPrompt = [
+          explicitLoanType ? `Requested Loan Type: ${explicitLoanType}` : '',
+          `## Knowledge Base Manifest (${allSources.length} files)\n${manifestLines}`,
+          partnerSummary ? `## Live Banking Partners Summary\n${partnerSummary}` : '',
+          attachParts.length ? `## Attached Files in This Chat\n${attachParts.join('\n')}` : '',
+          digestParts.length ? `## Retrieved Knowledge Base Digests\n${digestParts.join('\n')}` : '',
+          historyBlock ? `## Recent Conversation Memory\n${historyBlock}` : '',
+          `## User Question\n${effectiveQuestion}`,
+        ]
+          .filter(Boolean)
+          .join('\n\n');
+
+        send('status', {
+          message: `Checked ${loadedDigests.filter((d) => d.kb).length} KB digest(s)${attachParts.length ? ` + ${attachParts.length} attached file(s)` : ''}. Generating answer...`,
+        });
+
+        const model = settings.model || DEFAULT_MODEL;
+        const aiRes = await fetch(`${NVIDIA_BASE_URL}/chat/completions`, {
+          method: 'POST',
+          headers: {
+            Authorization: `Bearer ${apiKey}`,
+            'Content-Type': 'application/json',
+          },
+          body: JSON.stringify({
+            model,
+            stream: true,
+            temperature: 0.1,
+            top_p: 0.9,
+            max_tokens: Math.min(8192, Math.max(512, settings.final_tokens || 4096)),
+            chat_template_kwargs: { enable_thinking: false },
+            messages: [
+              { role: 'system', content: buildSystemPrompt(acfg) },
+              { role: 'user', content: userPrompt },
+            ],
+          }),
+        });
+
+        if (!aiRes.ok || !aiRes.body) {
+          const errBody = await aiRes.text().catch(() => '');
+          send('error', { message: `AI API error (HTTP ${aiRes.status}): ${errBody.slice(0, 300)}` });
+          return;
+        }
+
+        const reader = aiRes.body.getReader();
+        const decoder = new TextDecoder();
+        let buf = '';
+        let fullAnswer = '';
+
+        while (true) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          buf += decoder.decode(value, { stream: true });
+          const lines = buf.split('\n');
+          buf = lines.pop() || '';
+          for (const line of lines) {
+            const trimmed = line.trim();
+            if (!trimmed.startsWith('data:')) continue;
+            const payload = trimmed.slice(5).trim();
+            if (payload === '[DONE]') continue;
+            try {
+              const parsed = JSON.parse(payload) as {
+                choices?: Array<{ delta?: { content?: string } }>;
+              };
+              const delta = parsed.choices?.[0]?.delta?.content || '';
+              if (delta) {
+                fullAnswer += delta;
+                send('token', { text: delta });
+              }
+            } catch {
+              // ignore partial SSE line
+            }
+          }
+        }
+
+        if (!fullAnswer.trim()) {
+          send('error', { message: 'Model returned an empty response. Please try again or check the selected model in Settings.' });
+          return;
+        }
+
+        if (acfg.show_disclaimer && acfg.disclaimer && !fullAnswer.includes(acfg.disclaimer)) {
+          const disc = `\n\n---\n*${acfg.disclaimer}*`;
+          fullAnswer += disc;
+          send('token', { text: disc });
+        }
+
+        const turn: ChatTurn = {
+          question,
+          standalone: effectiveQuestion,
+          answer: fullAnswer,
+          mode: attachedIds.length > 0 ? 'Attached files + KB' : scope.mode === 'quick' ? 'Quick Ask' : scope.mode === 'search' ? 'Deep search' : scope.mode,
+          meta: {
+            ...(attachedIds.length > 0 ? { files: attachedIds } : {}),
+            analysis: analysisMeta,
+            note: `Supabase KB: ${loadedDigests.filter((d) => d.kb).length} digest(s)`,
+          },
+          time: nowTimestamp(),
+          scope,
+        };
+        conv!.turns.push(turn);
+        conv!.updated = nowTimestamp();
+        if (!conv!.title) conv!.title = makeTitle(question);
+        await saveChats(cfg, convs);
+
+        send('done', { conversation: conv, turn, maskedSecret: false });
+      } catch (err) {
+        send('error', { message: err instanceof Error ? err.message : String(err) });
+      } finally {
+        controller.close();
+      }
+    },
+  });
 
   const sseHeaders: Record<string, string> = {
     'Content-Type': 'text/event-stream; charset=utf-8',
@@ -595,15 +775,13 @@ async function handleKbBuild(context: PagesContext, cfg: SbConfig): Promise<Resp
     force?: boolean;
   };
 
-  const { readable, writable } = new TransformStream();
-  const writer = writable.getWriter();
   const encoder = new TextEncoder();
-  const send = async (event: string, data: unknown) => {
-    await writer.write(encoder.encode(buildSseEvent(event, data)));
-  };
-
-  const work = (async () => {
-    try {
+  const readable = new ReadableStream({
+    async start(controller) {
+      const send = (event: string, data: unknown) => {
+        controller.enqueue(encoder.encode(buildSseEvent(event, data)));
+      };
+      try {
       const apiKey = (context.env.NVIDIA_API_KEY || '').trim();
       if (!apiKey) {
         await send('error', { message: 'NVIDIA_API_KEY is not configured in Cloudflare Pages environment secrets.' });
@@ -672,7 +850,14 @@ async function handleKbBuild(context: PagesContext, cfg: SbConfig): Promise<Resp
             const aiRes = await fetch(`${NVIDIA_BASE_URL}/chat/completions`, {
               method: 'POST',
               headers: { Authorization: `Bearer ${apiKey}`, 'Content-Type': 'application/json' },
-              body: JSON.stringify({ model, messages: [{ role: 'user', content: prompt }], max_tokens: 1800, temperature: 0.1 }),
+              body: JSON.stringify({
+                model,
+                messages: [{ role: 'user', content: prompt }],
+                max_tokens: 1800,
+                temperature: 0.1,
+                top_p: 0.9,
+                chat_template_kwargs: { enable_thinking: false },
+              }),
             });
             if (aiRes.ok) {
               const aiJson = (await aiRes.json()) as { choices?: Array<{ message?: { content?: string } }> };
@@ -709,13 +894,12 @@ async function handleKbBuild(context: PagesContext, cfg: SbConfig): Promise<Resp
       await send('progress', { done: targets.length, total: targets.length });
       await send('done', { built });
     } catch (err) {
-      await send('error', { message: err instanceof Error ? err.message : String(err) });
+      send('error', { message: err instanceof Error ? err.message : String(err) });
     } finally {
-      await writer.close();
+      controller.close();
     }
-  })();
-
-  context.waitUntil(work);
+    },
+  });
 
   const sseHeaders: Record<string, string> = {
     'Content-Type': 'text/event-stream; charset=utf-8',
@@ -1221,12 +1405,23 @@ async function handleApi(context: PagesContext): Promise<Response> {
     const validIds = fileIds.filter((fid) => Boolean(merged[fid]));
     if (!validIds.length) return errorJson('Attached files were not found.', 400);
     const names = validIds.map((fid) => merged[fid].name).join(', ');
+    const manifest = await loadManifest(cfg);
+    const kbTypes = summarizeKbLoanTypes(manifest.sources || []);
     const turn: ChatTurn = {
       question: `Attached: ${names}`,
       standalone: `Attached: ${names}`,
-      answer: `I've attached **${names}**. What would you like me to do with it? For example: summarise it, check policy rules, or choose a loan type below to evaluate lender eligibility.`,
+      answer: `I've attached **${names}**.\n\nWhich **type of loan** would you like me to check policies and recommend lenders for? *(For **Professional Loan**, Cash income is excluded—only **Income (Other Than Cash)** is used to calculate FOIR, and **Degree Basis\\*** eligibility applies only to Professional Loan. Currently the Knowledge Base primarily contains ${kbTypes.join(', ') || 'Professional Loan'} policies; select a loan type below or type your question.)*`,
       mode: 'Assistant',
-      meta: { files: validIds },
+      meta: {
+        files: validIds,
+        loanTypePrompt: {
+          originalQuestion: `Evaluate the attached file (${names}) and recommend eligible lenders strictly from the Knowledge Base policies.`,
+          attachedFileIds: validIds,
+          camDetectedLoanType: null,
+          availableLoanTypesInKb: kbTypes,
+          options: LOAN_TYPE_OPTIONS,
+        },
+      },
       time: nowTimestamp(),
     };
     let conv = existingConv;
