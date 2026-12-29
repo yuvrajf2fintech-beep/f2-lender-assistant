@@ -409,7 +409,11 @@ export const PartnerCardCarousel: React.FC<PartnerCardCarouselProps> = ({
                     </div>
 
                     {/* Professional / Personal / Business Partitions */}
-                    <div className="grid grid-cols-3 gap-1 text-[10px]">
+                    <div className="space-y-1">
+                      <div className="px-0.5 text-[10px] font-medium uppercase tracking-wider text-white/65">
+                        Interest Rate
+                      </div>
+                      <div className="grid grid-cols-3 gap-1 text-[10px]">
                       {getDefaultPartitions(partner).map((part) => {
                         const isSelectedPart = partitionFilter === part.key;
                         const displayRate = part.rateSource === 'policy' ? '—' : part.rate;
@@ -445,6 +449,7 @@ export const PartnerCardCarousel: React.FC<PartnerCardCarouselProps> = ({
                           </div>
                         );
                       })}
+                    </div>
                     </div>
 
                     <div className="flex items-center justify-between gap-2 pt-1 border-t border-white/15">
