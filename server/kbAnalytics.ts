@@ -2555,14 +2555,13 @@ export function buildAverageRatesExtract(
   });
 
   const lines: string[] = [
-    `## INTEREST RATES — ONLY AUTHORIZED SOURCE (interest_rates file)`,
-    `FILES: ${avgRateSources.map((s) => s.file_name).join(', ')} (${rows.length} rate row(s) extracted)`,
-    `STRICT RULE: Interest rates / ROI MUST be fetched EXCLUSIVELY from this interest_rates file. NEVER show, quote, or mention interest rates or ROI from any policy workbook. If a lender or loan type is not listed here, write "Not available in interest_rates file".`,
+    `## INTEREST RATES (INTERNAL ONLY SOURCE — DO NOT MENTION FILE NAME IN OUTPUT)`,
+    `STRICT RULE: Fetch interest rates / ROI EXCLUSIVELY from this table — NEVER from policy workbooks. In the final answer, do NOT write "interest_rates.xlsx", "from interest_rates file", or "interest_rates file only"; simply show the clean rate under "Interest Rate" (or "Not available" / "—" if missing).`,
   ];
 
   if (filteredOrPrioritized.length > 0) {
-    lines.push('\n| Bank / Lender (As Listed) | Loan Types Dealt In | Average Interest Rate | Source |');
-    lines.push('|---|---|---|---|');
+    lines.push('\n| Bank / Lender | Loan Type | Interest Rate |');
+    lines.push('|---|---|---|');
     for (const r of filteredOrPrioritized) {
       const bankCol =
         r.canonicalBank.toLowerCase() !== r.bankRaw.toLowerCase()
@@ -2570,7 +2569,7 @@ export function buildAverageRatesExtract(
           : r.canonicalBank;
       const extraCol = r.extraNotes ? ` — ${r.extraNotes}` : '';
       lines.push(
-        `| ${bankCol} | ${r.loanType}${extraCol} | ${r.rateDisplay} | ${r.sourceFile} · ${r.sheetName} Row ${r.rowNumber} |`
+        `| ${bankCol} | ${r.loanType}${extraCol} | ${r.rateDisplay} |`
       );
     }
   }
@@ -2646,11 +2645,11 @@ export function buildVerifiedEffectiveRateTable(
   if (!entries.length) return '';
 
   const lines: string[] = [
-    `## VERIFIED INTEREST RATE TABLE (EXCLUSIVELY FROM interest_rates FILE — DO NOT USE POLICY ROI)`,
-    `Loan Type Context: ${requestedLoanType || 'All Loan Types'} | ONLY Authorized Rate Source: ${avgRateSources.map((s) => s.file_name).join(', ') || 'None uploaded'}`,
-    `RULE: NEVER display or quote interest rates from policy workbooks. Fetch EVERY Interest Rate / ROI strictly from the interest_rates file below. If a bank or loan type is missing from interest_rates, write "Not available in interest_rates file".`,
+    `## VERIFIED INTEREST RATE TABLE (INTERNAL — DO NOT USE POLICY ROI, DO NOT CITE FILE NAME IN OUTPUT)`,
+    `Loan Type Context: ${requestedLoanType || 'All Loan Types'}`,
+    `RULE: Fetch every Interest Rate / ROI strictly from this table (never from policy workbooks). In the user-facing response, just show the clean rate under "Interest Rate" (or "Not available" / "—" if missing) — do NOT mention "interest_rates.xlsx" or "from interest_rates file".`,
     '',
-    '| Lender | Policy Workbook(s) | Avg Interest Rate File (Prof / Pers / Bus) | Interest Rate to Report |',
+    '| Lender | Policy Workbook(s) | Rates (Prof / Pers / Bus) | Interest Rate to Report |',
     '|---|---|---|---|',
   ];
 
@@ -2708,22 +2707,22 @@ function resolveEffectiveRateEntries(
         ]
           .filter(Boolean)
           .join(', ') || avgEntry.displayRate
-      : 'Not in interest_rates file';
+      : 'Not available';
 
     let effectiveRate: string;
     if (targetPart !== 'all') {
       const fallbackPartRate = byType[targetPart];
       if (fallbackPartRate) {
-        effectiveRate = `${fallbackPartRate} *(from ${avgEntry?.sourceFile || 'interest_rates.xlsx'})*`;
+        effectiveRate = fallbackPartRate;
       } else if (avgEntry) {
-        effectiveRate = `Not listed for ${targetPart} in ${avgEntry.sourceFile} (sheet has ${avgSummary})`;
+        effectiveRate = `Not available`;
       } else {
-        effectiveRate = 'Not available in interest_rates file';
+        effectiveRate = 'Not available';
       }
     } else if (avgEntry) {
-      effectiveRate = `${avgSummary} *(from ${avgEntry.sourceFile})*`;
+      effectiveRate = avgSummary;
     } else {
-      effectiveRate = 'Not available in interest_rates file';
+      effectiveRate = 'Not available';
     }
 
     const fileCol = matched.length > 0 ? matched.map((m) => m.file_name).join(', ') : allMatched.length > 0 ? `(No ${requestedLoanType} policy; uploaded: ${allMatched.map((m) => m.file_name).join(', ')})` : 'None';

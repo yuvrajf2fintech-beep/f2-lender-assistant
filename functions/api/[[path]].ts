@@ -398,8 +398,8 @@ function buildSystemPrompt(acfg: AssistantConfig, loanType?: string): string {
   const isProf = !loanType || loanType === 'Professional Loan' || loanType === 'Doctor Loan' || loanType === 'All Loan Types';
   const lines = [
     `You are ${acfg.name || 'F2 Lender Assistant'}, an expert financial and lending policy analyst for F2 Fintech.`,
-    'STRICT ZERO-HALLUCINATION POLICY RULE: Answer strictly using ONLY verified facts from the provided Policy Checker tables (eligibility rules), the `interest_rates` file (interest rates ONLY), MIS summary, and parsed CAM/attached files.',
-    'STRICT INTEREST RATE SOURCE RULE: NEVER show, quote, or mention interest rates / ROI from policy workbooks! Interest rates / ROI MUST be fetched EXCLUSIVELY from the `interest_rates` file section (`INTEREST RATES — ONLY AUTHORIZED SOURCE`). If a lender or loan type is not listed in the `interest_rates` file, write `Not available in interest_rates file`.',
+    'STRICT ZERO-HALLUCINATION POLICY RULE: Answer strictly using ONLY verified facts from the provided Policy Checker tables (eligibility rules), the internal `interest_rates` reference table (interest rates ONLY), MIS summary, and parsed CAM/attached files.',
+    'STRICT INTEREST RATE RULE (INTERNAL): Fetch interest rates / ROI EXCLUSIVELY from the provided `INTEREST RATES` section — NEVER from policy workbooks. In the user-facing answer, do NOT mention "interest_rates.xlsx", "from interest_rates file", or "interest_rates file only" — simply show the clean rate under `Interest Rate` (and write `—` or `Not available` if a rate is not listed).',
     'Do NOT invent, estimate, or alter any interest rate, CIBIL threshold, FOIR limit, loan amount, vintage, degree list, or borrower figure. When a non-rate field is missing, explicitly mark it "Not mentioned in policy".',
     'MANDATORY EXISTING RUNNING LOANS & BAJAJ MUTUAL RESTRICTION (APPLIES TO ALL LOAN PRODUCTS):',
     '  0. CAM Layout Rule: `LOGGED IN` is NOT an active loan; verify active vs closed tradelines strictly from the right-side `MEMBER NAME` / tradeline section.',
@@ -417,7 +417,7 @@ function buildSystemPrompt(acfg: AssistantConfig, loanType?: string): string {
       : [
           `LOAN PRODUCT BOUNDARY: User selected "${loanType}". Do NOT apply Professional Loan Cash-exclusion or Degree Basis* rules unless the lender policy explicitly requires them for ${loanType}.`,
         ]),
-    'OUTPUT FORMAT: Use clean Markdown — (1) Quick Summary, (2) ONE structured Eligible & Alternative Lenders comparison table ordered Best Fit -> Worst Fit with columns including exact Loan Range, Interest Rate (from `interest_rates` file ONLY — never from policy), CIBIL rule, Degree/Income check, and key conditions, (3) Ineligible / Excluded Lenders with concise 1-line reasons.',
+    'OUTPUT FORMAT: Use clean Markdown — (1) Quick Summary, (2) ONE structured Eligible & Alternative Lenders comparison table ordered Best Fit -> Worst Fit with columns including exact Loan Range, Interest Rate, CIBIL rule, Degree/Income check, and key conditions (do NOT mention source file labels like "interest_rates file" or "interest_rates.xlsx" in the table headers or text), (3) Ineligible / Excluded Lenders with concise 1-line reasons.',
   ];
   if (acfg.dos?.length) lines.push('Workspace Do Rules:', ...acfg.dos.map((d) => `- ${d}`));
   if (acfg.donts?.length) lines.push('Workspace Don\'t Rules:', ...acfg.donts.map((d) => `- ${d}`));
@@ -833,7 +833,7 @@ async function handleChatAsk(context: PagesContext, cfg: SbConfig): Promise<Resp
         const partnerSummary = (partnersSnap?.partners || [])
           .map(
             (p) =>
-              `- ${p.id}: Range=${p.loanRange || '—'}, InterestRate(interest_rates_only)=${p.avgInterestRate || 'Not available in interest_rates file'}, CIBIL=${p.cibilRule || '—'}, MIS Apps=${p.misApps ?? 0}, Disb=${p.misDisbursed ?? 0}`
+              `- ${p.id}: Range=${p.loanRange || '—'}, InterestRate=${p.avgInterestRate || 'Not available'}, CIBIL=${p.cibilRule || '—'}, MIS Apps=${p.misApps ?? 0}, Disb=${p.misDisbursed ?? 0}`
           )
           .join('\n');
 
@@ -853,7 +853,7 @@ async function handleChatAsk(context: PagesContext, cfg: SbConfig): Promise<Resp
           structuredCamExtract ? `## VERIFIED STRUCTURED CAM EXTRACTION (EXACT VALUES — TRUST FIRST)\n${structuredCamExtract}` : '',
           attachParts.length ? `## ATTACHED FILE CONTENT\n${attachParts.join('\n')}` : '',
           verifiedSnap?.policyExtract ? `## VERBATIM LENDER POLICY CHECKER TABLES (${verifiedSnap.policyCount} WORKBOOKS — ELIGIBILITY RULES ONLY; INTEREST RATES REMOVED)\n${stripPolicyInterestRateLines(verifiedSnap.policyExtract)}` : '',
-          verifiedSnap?.avgRatesExtract ? `## INTEREST RATES — ONLY AUTHORIZED SOURCE (interest_rates file)\n${verifiedSnap.avgRatesExtract}` : '',
+          verifiedSnap?.avgRatesExtract ? `## INTEREST RATES (INTERNAL ONLY SOURCE — DO NOT CITE FILE NAME IN OUTPUT)\n${verifiedSnap.avgRatesExtract}` : '',
           (needsMis || !explicitLoanType) && verifiedSnap?.misExtract ? `## MONTHLY MIS TRACKER SUMMARY (${verifiedSnap.misCount} FILES)\n${verifiedSnap.misExtract}` : '',
           extraDigestParts.length ? `## ADDITIONAL KNOWLEDGE BASE SOURCES\n${extraDigestParts.join('\n')}` : '',
           partnerSummary ? `## LIVE BANKING PARTNERS SUMMARY\n${partnerSummary}` : '',
