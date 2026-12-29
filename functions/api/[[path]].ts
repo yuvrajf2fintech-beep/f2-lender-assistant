@@ -417,7 +417,15 @@ function buildSystemPrompt(acfg: AssistantConfig, loanType?: string): string {
       : [
           `LOAN PRODUCT BOUNDARY: User selected "${loanType}". Do NOT apply Professional Loan Cash-exclusion or Degree Basis* rules unless the lender policy explicitly requires them for ${loanType}.`,
         ]),
-    'OUTPUT FORMAT: Use clean Markdown — (1) Quick Summary, (2) ONE structured Eligible & Alternative Lenders comparison table ordered Best Fit -> Worst Fit with columns including exact Loan Range, Interest Rate, CIBIL rule, Degree/Income check, and key conditions (do NOT mention source file labels like "interest_rates file" or "interest_rates.xlsx" in the table headers or text), (3) Ineligible / Excluded Lenders with concise 1-line reasons.',
+    'OUTPUT FORMAT (MANDATORY FOR ELIGIBILITY / BORROWER / CAM CHECKS):',
+    '  1. **Quick Summary** (2–4 concise sentences): Key borrower profile, top recommended lender(s), FOIR/income takeaway (Cash excluded for Professional Loan), and major blockers.',
+    '  2. **Lender Eligibility & Fit Ranking** — ALWAYS include ONE complete Markdown table with these EXACT column headers (this powers the interactive eligibility gauge meters in the UI, so NEVER omit the `%` score in `Status / Fit` or drop lenders from the table):',
+    '     `| Loan Category | Lender | Status / Fit | Est. Loan Amount | Interest Rate | Key Conditions & Reason |`',
+    '     - Include **EVERY lender from the provided Policy Checker tables** ordered strictly **Best Fit → Worst Fit** (Eligible, Conditional, Top-Up Only, Ineligible, and Excluded).',
+    '     - Format `Status / Fit` with an explicit percentage score from `0%` to `100%` grounded in the borrower vs policy match: e.g. `Eligible (88%)`, `Eligible (78%)`, `Conditional (62%)`, `Top-Up Only (>12m, 52%)`, `Not Eligible (15%)`, `Excluded (5%)`.',
+    '     - Show clean `Interest Rate` values exclusively from the provided Interest Rates table (or `Not available` if missing) — do NOT mention "interest_rates file" or "interest_rates.xlsx" anywhere in the output.',
+    '  3. **Information Needed to Proceed** *(only if specific missing docs or clarifications are needed)*.',
+    '  For non-eligibility questions (general policy lookup, MIS analytics, partner overview, or interest rate tables), use clean structured Markdown tables and concise bullet points.',
   ];
   if (acfg.dos?.length) lines.push('Workspace Do Rules:', ...acfg.dos.map((d) => `- ${d}`));
   if (acfg.donts?.length) lines.push('Workspace Don\'t Rules:', ...acfg.donts.map((d) => `- ${d}`));
@@ -860,6 +868,9 @@ async function handleChatAsk(context: PagesContext, cfg: SbConfig): Promise<Resp
           `## Knowledge Base Manifest (${allSources.length} files)\n${manifestLines}`,
           historyBlock ? `## Recent Conversation Memory\n${historyBlock}` : '',
           `## User Question\n${effectiveQuestion}`,
+          isEligibilityEval
+            ? `REMINDER: Include the complete ranked Markdown table "| Loan Category | Lender | Status / Fit | Est. Loan Amount | Interest Rate | Key Conditions & Reason |" with EVERY lender from the Policy Checker tables (Best Fit -> Worst Fit) and an explicit % score inside Status / Fit (e.g. "Eligible (85%)", "Conditional (60%)", "Not Eligible (15%)") so the interactive eligibility gauge meters render properly.`
+            : '',
         ]
           .filter(Boolean)
           .join('\n\n');
