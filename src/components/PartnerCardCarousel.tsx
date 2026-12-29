@@ -263,7 +263,7 @@ export const PartnerCardCarousel: React.FC<PartnerCardCarouselProps> = ({
         <>
           {/* 3D Circular Arc Stage */}
           <div
-            className="relative mx-auto h-[462px] sm:h-[476px] w-full flex items-center justify-center overflow-hidden"
+            className="relative mx-auto h-[490px] sm:h-[504px] w-full flex items-center justify-center overflow-hidden"
             style={{ perspective: '1200px' }}
           >
             {/* Subtle circular orbit ring behind cards */}
@@ -340,7 +340,7 @@ export const PartnerCardCarousel: React.FC<PartnerCardCarouselProps> = ({
                       rotateBy(delta);
                     }
                   }}
-                  className={`absolute w-[284px] sm:w-[318px] h-[430px] sm:h-[444px] rounded-[24px] border p-5 flex flex-col justify-between select-none overflow-hidden transition-shadow duration-300 ${
+                  className={`absolute w-[284px] sm:w-[318px] h-[456px] sm:h-[470px] rounded-[24px] border p-5 flex flex-col justify-between select-none overflow-hidden transition-shadow duration-300 ${
                     isCenter
                       ? 'border-white/30 cursor-default shadow-[0_24px_60px_rgba(0,0,0,0.65)]'
                       : 'border-white/15 cursor-pointer shadow-[0_14px_34px_rgba(0,0,0,0.45)]'
@@ -453,7 +453,33 @@ export const PartnerCardCarousel: React.FC<PartnerCardCarouselProps> = ({
                           </div>
                         );
                       })}
-                    </div>
+                      </div>
+                      {(() => {
+                        const hasPolicy = partner.interestRateSource
+                          ? partner.interestRateSource === 'policy'
+                          : hasDocumentedPolicyRate(partner.minInterestRate);
+                        const policyText = hasPolicy && partner.minInterestRate ? partner.minInterestRate : '—';
+                        const policyTitle = hasPolicy
+                          ? partner.policyRoiDetails || partner.minInterestRate || 'Policy ROI'
+                          : 'No ROI stated in policy file';
+                        return (
+                          <div
+                            className="flex items-center justify-between gap-2 rounded-lg bg-black/45 border border-amber-400/25 px-2.5 py-1 text-[10px] backdrop-blur-sm"
+                            title={policyTitle}
+                          >
+                            <span className="text-[9px] uppercase tracking-wide text-white/60 shrink-0">
+                              Policy ROI
+                            </span>
+                            <span
+                              className={`font-semibold truncate tabular-nums ${
+                                hasPolicy ? 'text-amber-200' : 'text-white/40'
+                              }`}
+                            >
+                              {policyText}
+                            </span>
+                          </div>
+                        );
+                      })()}
                     </div>
 
                     <div className="flex items-center justify-between gap-2 pt-1 border-t border-white/15">
@@ -591,6 +617,23 @@ export const PartnerCardCarousel: React.FC<PartnerCardCarouselProps> = ({
                     );
                   })}
                 </div>
+                {(() => {
+                  const hasPolicy = partner.interestRateSource
+                    ? partner.interestRateSource === 'policy'
+                    : hasDocumentedPolicyRate(partner.minInterestRate);
+                  const policyText = hasPolicy && partner.minInterestRate ? partner.minInterestRate : '—';
+                  return (
+                    <div
+                      className="flex items-center justify-between gap-2 rounded-lg bg-black/40 border border-amber-400/25 px-2 py-1 text-[10px]"
+                      title={hasPolicy ? partner.policyRoiDetails || partner.minInterestRate : 'No ROI stated in policy file'}
+                    >
+                      <span className="text-[8.5px] uppercase text-white/60 shrink-0">Policy ROI</span>
+                      <span className={`font-semibold truncate tabular-nums ${hasPolicy ? 'text-amber-200' : 'text-white/40'}`}>
+                        {policyText}
+                      </span>
+                    </div>
+                  );
+                })()}
                 <div className="flex items-center justify-between gap-2 text-[11px] font-medium pt-1 border-t border-white/15">
                   <span className="truncate text-white/90">{partner.loanRange}</span>
                   {(() => {
@@ -610,24 +653,13 @@ export const PartnerCardCarousel: React.FC<PartnerCardCarouselProps> = ({
                         </span>
                       );
                     }
-                    const hasPolicy = hasDocumentedPolicyRate(partner.minInterestRate);
-                    if (hasPolicy && partner.minInterestRate) {
-                      return (
-                        <span
-                          className="shrink-0 text-amber-200"
-                          title={partner.policyRoiDetails || partner.minInterestRate}
-                        >
-                          {partner.minInterestRate}
-                        </span>
-                      );
-                    }
                     if (partner.avgInterestRate) {
                       return (
                         <span
                           className="shrink-0 text-cyan-200"
                           title={partner.avgInterestRateDetail || partner.avgInterestRate}
                         >
-                          {partner.avgInterestRate}
+                          Avg: {partner.avgInterestRate}
                         </span>
                       );
                     }
