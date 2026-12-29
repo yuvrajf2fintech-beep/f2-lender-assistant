@@ -275,9 +275,7 @@ export function buildPolicyCheckerExtract(policySources: SourceInfo[]): string {
         const rawLine = cells.length >= 2
           ? `Row ${i + 1}: ${cells[0]} = ${cells.slice(1).join(' | ')}`
           : `Row ${i + 1}: ${cells[0]}`;
-        // Interest rates must ONLY come from the interest_rates file, never from policy workbooks
-        const cleanLine = stripPolicyInterestRateRow(rawLine);
-        if (cleanLine) lines.push(cleanLine);
+        lines.push(rawLine);
       }
       if (lines.length > 0) {
         sheetLines.push(`Sheet \`${sh.name}\`:\n${lines.join('\n')}`);
@@ -2555,8 +2553,8 @@ export function buildAverageRatesExtract(
   });
 
   const lines: string[] = [
-    `## INTEREST RATES (INTERNAL ONLY SOURCE — DO NOT MENTION FILE NAME IN OUTPUT)`,
-    `STRICT RULE: Fetch interest rates / ROI EXCLUSIVELY from this table — NEVER from policy workbooks. In the final answer, do NOT write "interest_rates.xlsx", "from interest_rates file", or "interest_rates file only"; simply show the clean rate under "Interest Rate" (or "Not available" / "—" if missing).`,
+    `## AVERAGE BANK INTEREST RATES (Include Alongside Policy Rates / Use When Policy Omits ROI)`,
+    `RULE: Include interest rates from official Policy workbooks AND from this table. Where a policy states an ROI, show it clearly (Policy ROI primary); where a policy omits ROI or differs, include the matching rate from this table. Keep table output clean under "Interest Rate" without citing internal file names like "interest_rates.xlsx" or "interest_rates file only".`,
   ];
 
   if (filteredOrPrioritized.length > 0) {
@@ -2645,16 +2643,16 @@ export function buildVerifiedEffectiveRateTable(
   if (!entries.length) return '';
 
   const lines: string[] = [
-    `## VERIFIED INTEREST RATE TABLE (INTERNAL — DO NOT USE POLICY ROI, DO NOT CITE FILE NAME IN OUTPUT)`,
+    `## VERIFIED EFFECTIVE INTEREST RATE TABLE (POLICY ROI + INTEREST RATES TABLE)`,
     `Loan Type Context: ${requestedLoanType || 'All Loan Types'}`,
-    `RULE: Fetch every Interest Rate / ROI strictly from this table (never from policy workbooks). In the user-facing response, just show the clean rate under "Interest Rate" (or "Not available" / "—" if missing) — do NOT mention "interest_rates.xlsx" or "from interest_rates file".`,
+    `RULE: Include interest rates from official Policy workbooks AND the Interest Rates table below. Show Policy ROI as primary where present, and include/fallback to the matching Average Interest Rate where available. Keep output labels clean (do not repeat internal file names like "interest_rates.xlsx" or "interest_rates file only").`,
     '',
-    '| Lender | Policy Workbook(s) | Rates (Prof / Pers / Bus) | Interest Rate to Report |',
-    '|---|---|---|---|',
+    '| Lender | Policy Workbook(s) | Official Policy ROI | Avg Rates (Prof / Pers / Bus) | Effective Rate to Report |',
+    '|---|---|---|---|---|',
   ];
 
   for (const e of entries) {
-    lines.push(`| ${e.name} | ${e.fileCol} | ${e.avgSummary} | ${e.effectiveRate} |`);
+    lines.push(`| ${e.name} | ${e.fileCol} | ${e.policyRoiText} | ${e.avgSummary} | ${e.effectiveRate} |`);
   }
 
   return lines.join('\n');
@@ -2696,7 +2694,8 @@ function resolveEffectiveRateEntries(
         ? allMatched.filter((s) => doesPolicyCoverLoanType(s, requestedLoanType))
         : allMatched;
 
-    const policyRoiText = 'Excluded — use interest_rates file only';
+    const roiLines = matched.length > 0 ? extractDeterministicPolicyRoiLines(matched) : [];
+    const policyRoiText = roiLines.length > 0 ? roiLines.join(' ; ') : 'Not mentioned in policy';
     const avgEntry = avgMap.get(def.id);
     const byType = avgEntry?.byLoanType || {};
     const avgSummary = avgEntry
@@ -2709,17 +2708,15 @@ function resolveEffectiveRateEntries(
           .join(', ') || avgEntry.displayRate
       : 'Not available';
 
+    const targetRate = targetPart !== 'all' ? byType[targetPart] : undefined;
     let effectiveRate: string;
-    if (targetPart !== 'all') {
-      const fallbackPartRate = byType[targetPart];
-      if (fallbackPartRate) {
-        effectiveRate = fallbackPartRate;
-      } else if (avgEntry) {
-        effectiveRate = `Not available`;
-      } else {
-        effectiveRate = 'Not available';
-      }
-    } else if (avgEntry) {
+    if (roiLines.length > 0 && targetRate) {
+      effectiveRate = `${policyRoiText} (Policy) | ${targetRate}`;
+    } else if (roiLines.length > 0) {
+      effectiveRate = `${policyRoiText} (Policy)`;
+    } else if (targetRate) {
+      effectiveRate = targetRate;
+    } else if (targetPart === 'all' && avgEntry) {
       effectiveRate = avgSummary;
     } else {
       effectiveRate = 'Not available';

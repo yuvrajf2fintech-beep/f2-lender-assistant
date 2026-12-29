@@ -327,9 +327,13 @@ export const BankingPartnersPage: React.FC<BankingPartnersPageProps> = ({
               </div>
               <p className="text-xs text-zinc-400 truncate mt-0.5">
                 {(() => {
-                  const ratePart = activePartner.avgInterestRate
-                    ? `${activePartner.avgInterestRate} (interest_rates file)`
-                    : '—';
+                  const hasPolicy = hasDocumentedPolicyRate(activePartner.minInterestRate);
+                  const parts: string[] = [];
+                  if (hasPolicy && activePartner.minInterestRate) parts.push(`${activePartner.minInterestRate} (policy)`);
+                  if (activePartner.avgInterestRate && activePartner.avgInterestRate !== activePartner.minInterestRate) {
+                    parts.push(`${activePartner.avgInterestRate} (avg)`);
+                  }
+                  const ratePart = parts.length > 0 ? parts.join(' / ') : '—';
                   return `${activePartner.loanRange} · Interest: ${ratePart} · ${activePartner.cibilRule}`;
                 })()}
               </p>
@@ -339,12 +343,14 @@ export const BankingPartnersPage: React.FC<BankingPartnersPageProps> = ({
                     <span
                       key={part.key}
                       className={`rounded-md border px-1.5 py-0.5 text-[10px] font-medium tabular-nums ${
-                        part.rateSource === 'avg_rates'
+                        part.rateSource === 'policy'
+                          ? 'border-amber-400/35 bg-amber-500/10 text-amber-200'
+                          : part.rateSource === 'avg_rates'
                           ? 'border-cyan-400/35 bg-cyan-500/10 text-cyan-200'
                           : 'border-white/10 bg-white/[0.03] text-zinc-400'
                       }`}
                     >
-                      {part.label}: {part.rateSource === 'avg_rates' ? part.rate : '—'}
+                      {part.label}: {part.rateSource === 'policy' || part.rateSource === 'avg_rates' ? part.rate : '—'}
                     </span>
                   ))}
                 </div>

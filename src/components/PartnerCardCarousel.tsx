@@ -416,10 +416,12 @@ export const PartnerCardCarousel: React.FC<PartnerCardCarouselProps> = ({
                       <div className="grid grid-cols-3 gap-1 text-[10px]">
                       {getDefaultPartitions(partner).map((part) => {
                         const isSelectedPart = partitionFilter === part.key;
-                        const displayRate = part.rateSource === 'policy' ? '—' : part.rate;
+                        const displayRate = part.rate || '—';
                         const shortRate = displayRate.replace(/\s*p\.a\.?/i, '').trim();
                         const toneClass =
-                          part.rateSource === 'avg_rates'
+                          part.rateSource === 'policy'
+                            ? 'text-amber-200'
+                            : part.rateSource === 'avg_rates'
                             ? 'text-cyan-200'
                             : part.available
                             ? 'text-zinc-200'
@@ -428,7 +430,9 @@ export const PartnerCardCarousel: React.FC<PartnerCardCarouselProps> = ({
                           <div
                             key={part.key}
                             title={`${part.label}: ${displayRate} (${
-                              part.rateSource === 'avg_rates'
+                              part.rateSource === 'policy'
+                                ? 'Policy file'
+                                : part.rateSource === 'avg_rates'
                                 ? 'Avg Interest Rate sheet'
                                 : part.available
                                 ? 'Policy file uploaded'
@@ -595,10 +599,25 @@ export const PartnerCardCarousel: React.FC<PartnerCardCarouselProps> = ({
                       return (
                         <span
                           className={`shrink-0 ${
-                            part.rateSource === 'avg_rates' ? 'text-cyan-200' : 'text-white/70'
+                            part.rateSource === 'policy'
+                              ? 'text-amber-200'
+                              : part.rateSource === 'avg_rates'
+                              ? 'text-cyan-200'
+                              : 'text-white/70'
                           }`}
                         >
-                          {part.rateSource === 'avg_rates' ? part.rate : '—'}
+                          {part.rateSource === 'policy' || part.rateSource === 'avg_rates' ? part.rate : '—'}
+                        </span>
+                      );
+                    }
+                    const hasPolicy = hasDocumentedPolicyRate(partner.minInterestRate);
+                    if (hasPolicy && partner.minInterestRate) {
+                      return (
+                        <span
+                          className="shrink-0 text-amber-200"
+                          title={partner.policyRoiDetails || partner.minInterestRate}
+                        >
+                          {partner.minInterestRate}
                         </span>
                       );
                     }
@@ -608,7 +627,7 @@ export const PartnerCardCarousel: React.FC<PartnerCardCarouselProps> = ({
                           className="shrink-0 text-cyan-200"
                           title={partner.avgInterestRateDetail || partner.avgInterestRate}
                         >
-                          Avg: {partner.avgInterestRate}
+                          {partner.avgInterestRate}
                         </span>
                       );
                     }

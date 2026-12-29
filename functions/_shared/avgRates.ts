@@ -276,12 +276,74 @@ function loanTypeKey(label: string): PartnerLoanPartitionKey | null {
   return null;
 }
 
+export function isPolicyUploadEntry(rec: UploadRecord): boolean {
+  if (rec.category === 'policy') return true;
+  if (rec.category === 'avg_rates' || rec.category === 'mis' || rec.category === 'cam') return false;
+  return classifySourceCategory(rec.name) === 'policy' && !isRateUploadEntry(rec);
+}
+
+function buildPolicyExtractFromRows(fileName: string, sheets: Array<{ name: string; rows: unknown[][] }>): string {
+  const sheetLines: string[] = [];
+  for (const sh of sheets) {
+    const lines: string[] = [];
+    for (let i = 0; i < sh.rows.length; i++) {
+      const row = sh.rows[i] || [];
+      const cells = row.map((c) => norm(c)).filter(Boolean);
+      if (!cells.length) continue;
+      const fullUpper = cells.join(' ').toUpperCase();
+      if (fullUpper.includes('AUTOMATIC POLICY CHECKS') || fullUpper.includes('AUTOMATIC CALCULATIONS')) continue;
+      const rightVal = norm(row[4]);
+      const col1 = norm(row[1]);
+      if (/^(PASS|FAIL|REVIEW|ELIGIBLE|INELIGIBLE)$/i.test(rightVal) || /^(PASS|FAIL|REVIEW)$/i.test(col1)) continue;
+      if (
+        cells.length <= 2 &&
+        ['CHECK', 'CHECK / STATUS', 'FINAL POLICY SCREENING RESULT', 'RESULT', 'POLICY REFERENCE – SOURCE WORKBOOK', 'POLICY REFERENCE - SOURCE WORKBOOK'].includes(
+          cells[0].toUpperCase()
+        )
+      ) {
+        continue;
+      }
+      lines.push(cells.length >= 2 ? `Row ${i + 1}: ${cells[0]} = ${cells.slice(1).join(' | ')}` : `Row ${i + 1}: ${cells[0]}`);
+    }
+    if (lines.length > 0) sheetLines.push(`Sheet \`${sh.name}\`:\n${lines.join('\n')}`);
+  }
+  return sheetLines.length > 0 ? `#### [POLICY CHECKER] ${fileName}\n${sheetLines.join('\n')}` : '';
+}
+
+function extractPolicyRoiLinesFromSheets(sheets: Array<{ name: string; rows: unknown[][] }>): string[] {
+  const hits: string[] = [];
+  for (const sh of sheets) {
+    for (let i = 0; i < sh.rows.length; i++) {
+      const row = sh.rows[i] || [];
+      const rightVal = norm(row[4]);
+      const col1 = norm(row[1]);
+      if (/^(PASS|FAIL|REVIEW|ELIGIBLE|INELIGIBLE)$/i.test(rightVal) || /^(PASS|FAIL|REVIEW)$/i.test(col1)) continue;
+      const cells = row.map((c) => norm(c)).filter(Boolean);
+      if (cells.length < 2) continue;
+      const label = cells[0];
+      const subLabel = label.split(/[–—-]/).slice(-1)[0]?.trim() || label;
+      const value = cells.slice(1).join(', ');
+      if (
+        /\b(tenure|fee|fees|charge|charges|amc|insurance|foir|net profit|obligation|minimum income|gross receipts?|abb|turnaround)\b/i.test(subLabel) &&
+        !/rate\s*\/\s*tat/i.test(label)
+      ) {
+        continue;
+      }
+      if (/(?:\broi\b|\binterest\s*rate\b|\brates?\b|\bpricing\b)/i.test(label) && (/\d/.test(value) || /p\.?\s*a\.?|%/i.test(value))) {
+        const cleanVal = value.replace(/\s*\[Remarks:[^\]]*\]/gi, '').replace(/\|/g, ', ').trim();
+        hits.push(`${label.replace(/\|/g, '/')}: ${cleanVal}`);
+      }
+    }
+  }
+  return Array.from(new Set(hits));
+}
+
 export function buildAvgRatesExtractMarkdown(rows: ParsedRateRow[], matrixSummaryLines: string[]): string {
   if (!rows.length) return '';
   const sorted = [...rows].sort((a, b) => a.canonicalBank.localeCompare(b.canonicalBank));
   const lines: string[] = [
-    '## INTEREST RATES (INTERNAL ONLY SOURCE — DO NOT MENTION FILE NAME IN OUTPUT)',
-    'STRICT RULE: Fetch interest rates / ROI EXCLUSIVELY from this table — NEVER from policy workbooks. In the final answer, do NOT write "interest_rates.xlsx", "from interest_rates file", or "interest_rates file only"; simply show the clean rate under "Interest Rate" (or "Not available" / "—" if missing).',
+    '## AVERAGE BANK INTEREST RATES (Include Alongside Policy Rates / Fallback When Policy Omits ROI)',
+    'RULE: Include interest rates from official Policy workbooks AND from this table. Show Policy ROI as primary where stated, and include/fallback to matching rates here. Keep output clean under "Interest Rate" without citing internal file names like "interest_rates.xlsx" or "interest_rates file only".',
     '',
     '| Bank / Lender | Loan Type | Interest Rate |',
     '|---|---|---|',
@@ -308,6 +370,13 @@ export function getLiveAvgRateSourceIds(index: Record<string, UploadRecord>): st
     .map(([sid]) => sid);
 }
 
+export function getLivePolicySourceIds(index: Record<string, UploadRecord>): string[] {
+  return Object.entries(index)
+    .filter(([, rec]) => isPolicyUploadEntry(rec))
+    .sort((a, b) => a[1].name.localeCompare(b[1].name))
+    .map(([sid]) => sid);
+}
+
 export function sameIdSet(a: string[] | undefined, b: string[]): boolean {
   const sa = Array.from(new Set(a || [])).sort();
   const sb = Array.from(new Set(b)).sort();
@@ -322,6 +391,9 @@ export async function rebuildLiveRatesAndSnapshots(
   avgRatesSourceIds: string[];
   avgRateFiles: string[];
   avgRatesExtract: string;
+  policySourceIds: string[];
+  policyCount: number;
+  policyExtract: string;
   partnersSnapshot: Record<string, unknown>;
   interestRatesSnapshot: Record<string, unknown>;
 }> {
@@ -342,7 +414,7 @@ export async function rebuildLiveRatesAndSnapshots(
     sbDownloadJson<Record<string, unknown>>(cfg, cfg.kbBucket, VERIFIED_ANALYTICS_SNAPSHOT_KEY).catch(() => null),
   ]);
 
-  // Newest uploaded avg_rates file first so newer uploads take precedence if same bank appears twice
+  // 1. Parse ALL live avg_rates files (newest uploaded first so latest values take precedence)
   const rateEntries = Object.entries(index)
     .filter(([, rec]) => isRateUploadEntry(rec))
     .sort((a, b) => (b[1].added || '').localeCompare(a[1].added || ''));
@@ -376,6 +448,62 @@ export async function rebuildLiveRatesAndSnapshots(
     }
     allMatrixLines.push(...matrixSummaryLines);
   }
+
+  // 2. Parse ALL live policy files in real time (INCLUDING all ROI / interest rate rows!)
+  const policyEntries = Object.entries(index)
+    .filter(([, rec]) => isPolicyUploadEntry(rec))
+    .sort((a, b) => a[1].name.localeCompare(b[1].name));
+  const policySourceIds = policyEntries.map(([sid]) => sid);
+  const policySections: string[] = [];
+  const policyRoiByPartner = new Map<string, string[]>();
+  const policyFilesByPartner = new Map<string, string[]>();
+
+  await Promise.all(
+    policyEntries.map(async ([sid, rec]) => {
+      const digest = sid.replace(/^upload:/i, '').trim();
+      const rKey = rec.remote_path || rawUploadObjectKey(digest, rec.name);
+      const bytes = await sbDownloadBytes(cfg, cfg.kbBucket, rKey).catch(() => null);
+      if (!bytes) return;
+      const def = matchPartnerDefForBank(rec.name);
+      if (def) {
+        const files = policyFilesByPartner.get(def.id) || [];
+        if (!files.includes(rec.name)) files.push(rec.name);
+        policyFilesByPartner.set(def.id, files);
+      }
+      if (/\.(xlsx?|xlsm|csv)$/i.test(rec.name)) {
+        try {
+          const wb = XLSX.read(bytes, { type: 'array', raw: false });
+          const sheets = wb.SheetNames.map((name) => ({
+            name,
+            rows: XLSX.utils.sheet_to_json<unknown[]>(wb.Sheets[name], { header: 1, defval: '' }),
+          }));
+          const sec = buildPolicyExtractFromRows(rec.name, sheets);
+          if (sec) policySections.push(sec);
+          if (def) {
+            const roiLines = extractPolicyRoiLinesFromSheets(sheets);
+            if (roiLines.length > 0) {
+              const cur = policyRoiByPartner.get(def.id) || [];
+              for (const l of roiLines) if (!cur.includes(l)) cur.push(l);
+              policyRoiByPartner.set(def.id, cur);
+            }
+          }
+        } catch {
+          // ignore unreadable policy file
+        }
+      } else {
+        const txt = new TextDecoder().decode(bytes).trim();
+        if (txt) {
+          policySections.push(`#### [POLICY CHECKER] ${rec.name}\n${txt.slice(0, 20_000)}`);
+        }
+      }
+    })
+  );
+
+  policySections.sort();
+  const policyExtract =
+    policySections.length > 0
+      ? `### VERIFIED POLICY & PRODUCT CHECKER RULES (${policyEntries.length} workbooks, including Policy ROI)\n${policySections.join('\n\n')}`
+      : '';
 
   // Group parsed rates by partnerId
   const byPartner = new Map<
@@ -440,7 +568,18 @@ export async function rebuildLiveRatesAndSnapshots(
     const rate = byPartner.get(p.id);
     const byType = rate?.byLoanType || {};
     const detail = rate?.detailParts.join(', ') || '';
-    const displayMin = rate?.minNum !== null && rate?.minNum !== undefined ? `${rate.minNum}% p.a.` : '';
+    const displayAvgMin = rate?.minNum !== null && rate?.minNum !== undefined ? `${rate.minNum}% p.a.` : '';
+
+    const policyRoiList = policyRoiByPartner.get(p.id) || [];
+    const policyRoiText = policyRoiList.join(' ; ');
+    const matchedFiles = policyFilesByPartner.get(p.id) || [];
+
+    // Extract first numeric rate from policy ROI when available
+    let policyRateDisplay = '';
+    if (policyRoiList.length > 0) {
+      const pctMatch = policyRoiList.join(' ').match(/\d+(?:\.\d+)?\s*%?(?:\s*[–—-]\s*\d+(?:\.\d+)?\s*%)?/);
+      policyRateDisplay = pctMatch ? `${pctMatch[0].replace(/\s*%\s*$/, '')}%` : policyRoiList[0].slice(0, 24);
+    }
 
     const partitions: PartnerLoanPartition[] = (
       [
@@ -450,27 +589,34 @@ export async function rebuildLiveRatesAndSnapshots(
       ] as const
     ).map(({ key, label }) => {
       const r = byType[key];
-      const existingPart = p.loanPartitions?.find((lp) => lp.key === key);
-      const hasPolicy = existingPart?.hasPolicy ?? false;
-      return {
-        key,
-        label,
-        available: Boolean(r) || hasPolicy,
-        rate: r || '—',
-        rateSource: r ? 'avg_rates' : 'none',
-        hasPolicy,
-      };
+      const hasPolicy = matchedFiles.length > 0 && (key === 'professional' ? matchedFiles.some((f) => /prof|doctor|dr|ca/i.test(f)) : matchedFiles.some((f) => new RegExp(key, 'i').test(f)));
+      if (r) {
+        return { key, label, available: true, rate: r, rateSource: 'avg_rates', hasPolicy };
+      }
+      if (hasPolicy && policyRateDisplay) {
+        return { key, label, available: true, rate: policyRateDisplay, rateSource: 'policy', hasPolicy: true };
+      }
+      return { key, label, available: hasPolicy, rate: '—', rateSource: 'none', hasPolicy };
     });
+
+    const hasPolicyRate = policyRoiList.length > 0;
+    const interestRateSource: LivePartnerKbStats['interestRateSource'] = hasPolicyRate
+      ? 'policy'
+      : displayAvgMin
+      ? 'avg_rates'
+      : 'none';
 
     return {
       ...p,
-      minInterestRate: displayMin || '—',
-      avgInterestRate: displayMin || undefined,
+      matchedPolicyFiles: matchedFiles,
+      hasKbEvidence: p.misApps > 0 || p.camAppearances > 0 || matchedFiles.length > 0 || Boolean(rate),
+      minInterestRate: hasPolicyRate ? policyRateDisplay : displayAvgMin || '—',
+      avgInterestRate: displayAvgMin || undefined,
       avgInterestRateDetail: detail || undefined,
       avgInterestRateSource: rate ? Array.from(rate.sources).join(', ') : undefined,
       avgRatesByLoanType: byType,
-      policyRoiDetails: '',
-      interestRateSource: rate ? 'avg_rates' : 'none',
+      policyRoiDetails: policyRoiText || '',
+      interestRateSource,
       loanPartitions: partitions,
     };
   });
@@ -488,7 +634,7 @@ export async function rebuildLiveRatesAndSnapshots(
   }));
 
   const sourcesCount = manifest?.sources?.length ?? Object.keys(index).length;
-  const policyFilesCount = (manifest?.sources || []).filter((s) => s.category === 'policy').length;
+  const policyFilesCount = policyEntries.length;
   const syncedAt = nowTimestamp();
   const avgRatesExtract = buildAvgRatesExtractMarkdown(allRows, allMatrixLines);
 
@@ -498,6 +644,7 @@ export async function rebuildLiveRatesAndSnapshots(
     activeInKbCount: updatedPartners.filter((p) => p.hasKbEvidence).length,
     sourcesCount,
     avgRatesSourceIds,
+    policySourceIds,
     syncedAt,
   };
 
@@ -506,6 +653,7 @@ export async function rebuildLiveRatesAndSnapshots(
     extraRows,
     avgRateFiles,
     avgRatesSourceIds,
+    policySourceIds,
     policyFilesCount,
     syncedAt,
   };
@@ -513,6 +661,9 @@ export async function rebuildLiveRatesAndSnapshots(
   const verifiedSnapshot = {
     ...(prevVerifiedSnap || {}),
     updatedAt: syncedAt,
+    policyCount: policyEntries.length,
+    policySourceIds,
+    policyExtract,
     avgRatesCount: avgRateFiles.length,
     avgRatesSourceIds,
     avgRatesExtract,
@@ -528,6 +679,9 @@ export async function rebuildLiveRatesAndSnapshots(
     avgRatesSourceIds,
     avgRateFiles,
     avgRatesExtract,
+    policySourceIds,
+    policyCount: policyEntries.length,
+    policyExtract,
     partnersSnapshot,
     interestRatesSnapshot,
   };
