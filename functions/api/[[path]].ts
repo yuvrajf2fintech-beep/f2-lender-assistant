@@ -21,6 +21,11 @@ import {
   type CamProfessionalProfile,
 } from '../_shared/camParser';
 import {
+  getLiveAvgRateSourceIds,
+  rebuildLiveRatesAndSnapshots,
+  sameIdSet,
+} from '../_shared/avgRates';
+import {
   buildClearSessionCookie,
   buildSessionCookie,
   getAuthUser,
@@ -774,8 +779,28 @@ async function handleChatAsk(context: PagesContext, cfg: SbConfig): Promise<Resp
         send('analysis', { analysis: analysisMeta });
         send('status', { message: 'Loading ALL verbatim policy tables, average rates, and MIS analytics from Supabase...' });
 
-        // 1. Always load the complete verified analytics snapshot (ALL 12 policy checker workbooks + avg rates + compact MIS!)
-        const verifiedSnap = await sbDownloadJson<VerifiedAnalyticsSnapshot>(cfg, cfg.kbBucket, VERIFIED_ANALYTICS_SNAPSHOT_KEY).catch(() => null);
+        // 1. Always load the complete verified analytics snapshot — and auto-rebuild if avg_rates files changed!
+        let verifiedSnap = await sbDownloadJson<VerifiedAnalyticsSnapshot>(cfg, cfg.kbBucket, VERIFIED_ANALYTICS_SNAPSHOT_KEY).catch(() => null);
+        const liveAvgRateIds = getLiveAvgRateSourceIds(kbIdx);
+        if (!verifiedSnap || !sameIdSet(verifiedSnap.avgRatesSourceIds, liveAvgRateIds)) {
+          const rebuilt = await rebuildLiveRatesAndSnapshots(cfg, kbIdx).catch(() => null);
+          if (rebuilt) {
+            verifiedSnap = {
+              ...(verifiedSnap || {
+                updatedAt: nowTimestamp(),
+                policyCount: 0,
+                policySourceIds: [],
+                misCount: 0,
+                misSourceIds: [],
+                policyExtract: '',
+                misExtract: '',
+              }),
+              avgRatesCount: rebuilt.avgRateFiles.length,
+              avgRatesSourceIds: rebuilt.avgRatesSourceIds,
+              avgRatesExtract: rebuilt.avgRatesExtract,
+            };
+          }
+        }
         const snapPolicyIds = new Set(verifiedSnap?.policySourceIds || []);
         const snapAvgIds = new Set(verifiedSnap?.avgRatesSourceIds || []);
 
@@ -1212,15 +1237,31 @@ async function handleApi(context: PagesContext): Promise<Response> {
     return jsonResponse({ origin: url.origin });
   }
 
-  // ---- PARTNERS & INTEREST RATES ----
+  // ---- PARTNERS & INTEREST RATES (auto-rebuilds from live interest_rates file whenever changed) ----
   if (path === '/api/partners' && method === 'GET') {
-    const snap = await sbDownloadJson<Record<string, unknown>>(cfg, cfg.kbBucket, PARTNERS_SNAPSHOT_KEY).catch(() => null);
+    const [index, snap] = await Promise.all([
+      sbDownloadJson<Record<string, UploadRecord>>(cfg, cfg.kbBucket, UPLOADS_INDEX_KEY).then((x) => x || {}).catch(() => ({} as Record<string, UploadRecord>)),
+      sbDownloadJson<Record<string, unknown> & { avgRatesSourceIds?: string[] }>(cfg, cfg.kbBucket, PARTNERS_SNAPSHOT_KEY).catch(() => null),
+    ]);
+    const liveIds = getLiveAvgRateSourceIds(index);
+    if (!snap || !sameIdSet(snap.avgRatesSourceIds, liveIds)) {
+      const rebuilt = await rebuildLiveRatesAndSnapshots(cfg, index).catch(() => null);
+      if (rebuilt) return jsonResponse(rebuilt.partnersSnapshot);
+    }
     if (snap) return jsonResponse(snap);
     return jsonResponse({ partners: [], count: 0, activeInKbCount: 0, sourcesCount: 0, syncedAt: nowTimestamp() });
   }
 
   if (path === '/api/interest-rates' && method === 'GET') {
-    const snap = await sbDownloadJson<Record<string, unknown>>(cfg, cfg.kbBucket, INTEREST_RATES_SNAPSHOT_KEY).catch(() => null);
+    const [index, snap] = await Promise.all([
+      sbDownloadJson<Record<string, UploadRecord>>(cfg, cfg.kbBucket, UPLOADS_INDEX_KEY).then((x) => x || {}).catch(() => ({} as Record<string, UploadRecord>)),
+      sbDownloadJson<Record<string, unknown> & { avgRatesSourceIds?: string[] }>(cfg, cfg.kbBucket, INTEREST_RATES_SNAPSHOT_KEY).catch(() => null),
+    ]);
+    const liveIds = getLiveAvgRateSourceIds(index);
+    if (!snap || !sameIdSet(snap.avgRatesSourceIds, liveIds)) {
+      const rebuilt = await rebuildLiveRatesAndSnapshots(cfg, index).catch(() => null);
+      if (rebuilt) return jsonResponse(rebuilt.interestRatesSnapshot);
+    }
     if (snap) return jsonResponse(snap);
     return jsonResponse({ partners: [], extraRows: [], avgRateFiles: [], policyFilesCount: 0, syncedAt: nowTimestamp() });
   }
@@ -1354,6 +1395,8 @@ async function handleApi(context: PagesContext): Promise<Response> {
       sbUploadJson(cfg, cfg.kbBucket, UPLOADS_INDEX_KEY, index),
       saveManifest(cfg, manifest),
     ]);
+    // Immediately rebuild live interest rates, partner cards, and chat rate table if any avg_rates file changed
+    await rebuildLiveRatesAndSnapshots(cfg, index).catch(() => {});
     return jsonResponse({ ids, messages, errors });
   }
 
@@ -1398,6 +1441,7 @@ async function handleApi(context: PagesContext): Promise<Response> {
       sbUploadJson(cfg, cfg.kbBucket, UPLOADS_INDEX_KEY, index),
       saveManifest(cfg, manifest),
     ]);
+    await rebuildLiveRatesAndSnapshots(cfg, index).catch(() => {});
     return jsonResponse({ ok: true });
   }
 
@@ -1445,6 +1489,7 @@ async function handleApi(context: PagesContext): Promise<Response> {
       sbUploadJson(cfg, cfg.kbBucket, UPLOADS_INDEX_KEY, index),
       saveManifest(cfg, manifest),
     ]);
+    await rebuildLiveRatesAndSnapshots(cfg, index).catch(() => {});
     return jsonResponse({ ok: true, deletedIds: targetIds, deletedCount: targetIds.length });
   }
 
@@ -1831,10 +1876,9 @@ async function handleApi(context: PagesContext): Promise<Response> {
   }
 
   if (path === '/api/maintenance/refresh' && method === 'POST') {
-    const [manifest, snap] = await Promise.all([
-      loadManifest(cfg),
-      sbDownloadJson<Record<string, unknown>>(cfg, cfg.kbBucket, PARTNERS_SNAPSHOT_KEY).catch(() => null),
-    ]);
+    const manifest = await loadManifest(cfg);
+    const rebuilt = await rebuildLiveRatesAndSnapshots(cfg).catch(() => null);
+    const snap = rebuilt?.partnersSnapshot || (await sbDownloadJson<Record<string, unknown>>(cfg, cfg.kbBucket, PARTNERS_SNAPSHOT_KEY).catch(() => null));
     return jsonResponse({
       count: manifest.sources.length,
       partners: (snap?.partners as unknown[]) || [],
