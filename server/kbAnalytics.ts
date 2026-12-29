@@ -208,6 +208,36 @@ function bucketRejectionReason(text: string, counts: Record<string, number>) {
   }
 }
 
+export function stripPolicyInterestRateRow(line: string): string | null {
+  const trimmed = line.trim();
+  if (!trimmed) return null;
+  // Drop rows whose label (left of '=') is purely an ROI / Interest Rate / Pricing row
+  const eqIdx = trimmed.indexOf('=');
+  if (eqIdx > 0) {
+    const label = trimmed.slice(0, eqIdx);
+    const val = trimmed.slice(eqIdx + 1);
+    if (/\b(rate\s*of\s*interest|interest\s*rate|min\s*roi|max\s*roi|roi|rai|irr|pricing\s*[–-]\s*roi|rates\s*[–-]|comparison\s*[–-]\s*roi)\b/i.test(label) && !/\bpf\b|processing\s*fee|tenure|vintage|cibil|foir/i.test(label)) {
+      return null;
+    }
+    // Redact ROI segments from mixed rows (keeps tenure, vintage, loan amount, PF, etc.)
+    if (/\b(roi|rate\s*of\s*interest|interest\s*rate|irr)\b/i.test(label) || /\b(roi|rate\s*of\s*interest|interest\s*rate)\b/i.test(val)) {
+      const cleanedVal = val
+        .replace(/;?\s*(?:min|max)?\s*(?:rate\s*of\s*interest|interest\s*rate|roi|irr)\s*[:+\-]?\s*[^;|]+/gi, '')
+        .replace(/^\s*[;|,–-]+\s*|\s*[;|,–-]+\s*$/g, '')
+        .trim();
+      const cleanedLabel = label
+        .replace(/\s*\/\s*roi\b|\broi\s*\/\s*/gi, '')
+        .replace(/\s*[–-]\s*roi\b/gi, '')
+        .trim();
+      if (!cleanedVal) return null;
+      return `${cleanedLabel} = ${cleanedVal}`;
+    }
+  } else if (/\b(rate\s*of\s*interest|interest\s*rate|\broi\b|\birr\b)\b/i.test(trimmed)) {
+    return null;
+  }
+  return line;
+}
+
 export function buildPolicyCheckerExtract(policySources: SourceInfo[]): string {
   if (!policySources.length) return '';
   const sections: string[] = [];
@@ -242,11 +272,12 @@ export function buildPolicyCheckerExtract(policySources: SourceInfo[]): string {
           continue;
         }
 
-        if (cells.length >= 2) {
-          lines.push(`Row ${i + 1}: ${cells[0]} = ${cells.slice(1).join(' | ')}`);
-        } else {
-          lines.push(`Row ${i + 1}: ${cells[0]}`);
-        }
+        const rawLine = cells.length >= 2
+          ? `Row ${i + 1}: ${cells[0]} = ${cells.slice(1).join(' | ')}`
+          : `Row ${i + 1}: ${cells[0]}`;
+        // Interest rates must ONLY come from the interest_rates file, never from policy workbooks
+        const cleanLine = stripPolicyInterestRateRow(rawLine);
+        if (cleanLine) lines.push(cleanLine);
       }
       if (lines.length > 0) {
         sheetLines.push(`Sheet \`${sh.name}\`:\n${lines.join('\n')}`);
@@ -2524,9 +2555,9 @@ export function buildAverageRatesExtract(
   });
 
   const lines: string[] = [
-    `## TIER 1B — AVERAGE BANK INTEREST RATES (Secondary ROI Reference — Official Policy Interest Rate Is ALWAYS Primary)`,
+    `## INTEREST RATES — ONLY AUTHORIZED SOURCE (interest_rates file)`,
     `FILES: ${avgRateSources.map((s) => s.file_name).join(', ')} (${rows.length} rate row(s) extracted)`,
-    `STRICT PRIORITY RULE: ALWAYS check each bank's Tier 1 Official Policy ROI first. ONLY use an Average Interest Rate below when a bank's Official Policy does NOT mention an interest rate ("Not mentioned in policy"), OR when the user explicitly asks about average interest rates / loan types offered by banks. When using a fallback rate from here, explicitly state "(from Average Bank Interest Rates sheet — not stated in official policy)".`,
+    `STRICT RULE: Interest rates / ROI MUST be fetched EXCLUSIVELY from this interest_rates file. NEVER show, quote, or mention interest rates or ROI from any policy workbook. If a lender or loan type is not listed here, write "Not available in interest_rates file".`,
   ];
 
   if (filteredOrPrioritized.length > 0) {
@@ -2615,16 +2646,16 @@ export function buildVerifiedEffectiveRateTable(
   if (!entries.length) return '';
 
   const lines: string[] = [
-    `## VERIFIED EFFECTIVE INTEREST RATE TABLE (MANDATORY GROUND TRUTH — COPY EXACTLY, DO NOT INVENT OTHER RATES)`,
-    `Loan Type Context: ${requestedLoanType || 'All Loan Types'} | Primary Authority: Policy Workbooks | Secondary Fallback: ${avgRateSources.map((s) => s.file_name).join(', ') || 'None uploaded'}`,
-    `RULE: For EVERY lender below, use the "Official Policy ROI (Primary)" if stated. ONLY when Official Policy ROI is "Not mentioned in policy", you MUST use the matching fallback rate from the Average Interest Rate file and state "(from Average Interest Rates table — not in official policy)". NEVER fabricate rates like "10.50%–16.00%" or "11.00%–18.00%" when not in the table!`,
+    `## VERIFIED INTEREST RATE TABLE (EXCLUSIVELY FROM interest_rates FILE — DO NOT USE POLICY ROI)`,
+    `Loan Type Context: ${requestedLoanType || 'All Loan Types'} | ONLY Authorized Rate Source: ${avgRateSources.map((s) => s.file_name).join(', ') || 'None uploaded'}`,
+    `RULE: NEVER display or quote interest rates from policy workbooks. Fetch EVERY Interest Rate / ROI strictly from the interest_rates file below. If a bank or loan type is missing from interest_rates, write "Not available in interest_rates file".`,
     '',
-    '| Lender | Policy Workbook(s) | Official Policy ROI (Primary) | Avg Interest Rate File (Prof / Pers / Bus) | Effective Rate to Report |',
-    '|---|---|---|---|---|',
+    '| Lender | Policy Workbook(s) | Avg Interest Rate File (Prof / Pers / Bus) | Interest Rate to Report |',
+    '|---|---|---|---|',
   ];
 
   for (const e of entries) {
-    lines.push(`| ${e.name} | ${e.fileCol} | ${e.policyRoiText} | ${e.avgSummary} | ${e.effectiveRate} |`);
+    lines.push(`| ${e.name} | ${e.fileCol} | ${e.avgSummary} | ${e.effectiveRate} |`);
   }
 
   return lines.join('\n');
@@ -2666,8 +2697,7 @@ function resolveEffectiveRateEntries(
         ? allMatched.filter((s) => doesPolicyCoverLoanType(s, requestedLoanType))
         : allMatched;
 
-    const roiLines = matched.length > 0 ? extractDeterministicPolicyRoiLines(matched) : [];
-    const policyRoiText = roiLines.length > 0 ? roiLines.join(' ; ') : 'Not mentioned in policy';
+    const policyRoiText = 'Excluded — use interest_rates file only';
     const avgEntry = avgMap.get(def.id);
     const byType = avgEntry?.byLoanType || {};
     const avgSummary = avgEntry
@@ -2678,24 +2708,22 @@ function resolveEffectiveRateEntries(
         ]
           .filter(Boolean)
           .join(', ') || avgEntry.displayRate
-      : 'Not in rate file';
+      : 'Not in interest_rates file';
 
     let effectiveRate: string;
-    if (roiLines.length > 0) {
-      effectiveRate = `${policyRoiText} *(Policy)*`;
-    } else if (targetPart !== 'all') {
+    if (targetPart !== 'all') {
       const fallbackPartRate = byType[targetPart];
       if (fallbackPartRate) {
-        effectiveRate = `${fallbackPartRate} *(from ${avgEntry?.sourceFile || 'interest_rates.xlsx'} — not in official policy)*`;
+        effectiveRate = `${fallbackPartRate} *(from ${avgEntry?.sourceFile || 'interest_rates.xlsx'})*`;
       } else if (avgEntry) {
-        effectiveRate = `Not mentioned in policy (${targetPart} blank in ${avgEntry.sourceFile}; sheet has ${avgSummary})`;
+        effectiveRate = `Not listed for ${targetPart} in ${avgEntry.sourceFile} (sheet has ${avgSummary})`;
       } else {
-        effectiveRate = 'Not mentioned in policy or rate file';
+        effectiveRate = 'Not available in interest_rates file';
       }
     } else if (avgEntry) {
-      effectiveRate = `${avgSummary} *(from ${avgEntry.sourceFile} — not in official policy)*`;
+      effectiveRate = `${avgSummary} *(from ${avgEntry.sourceFile})*`;
     } else {
-      effectiveRate = 'Not mentioned in policy or rate file';
+      effectiveRate = 'Not available in interest_rates file';
     }
 
     const fileCol = matched.length > 0 ? matched.map((m) => m.file_name).join(', ') : allMatched.length > 0 ? `(No ${requestedLoanType} policy; uploaded: ${allMatched.map((m) => m.file_name).join(', ')})` : 'None';

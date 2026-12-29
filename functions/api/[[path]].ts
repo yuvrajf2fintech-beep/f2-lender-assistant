@@ -361,12 +361,46 @@ async function loadCamProfileForId(
   return parsed;
 }
 
+function stripPolicyInterestRateLines(text: string): string {
+  return (text || '')
+    .split('\n')
+    .map((line) => {
+      const trimmed = line.trim();
+      if (!trimmed) return line;
+      const eqIdx = trimmed.indexOf('=');
+      if (eqIdx > 0) {
+        const label = trimmed.slice(0, eqIdx);
+        const val = trimmed.slice(eqIdx + 1);
+        if (/\b(rate\s*of\s*interest|interest\s*rate|min\s*roi|max\s*roi|roi|rai|irr|pricing\s*[–-]\s*roi|rates\s*[–-]|comparison\s*[–-]\s*roi)\b/i.test(label) && !/\bpf\b|processing\s*fee|tenure|vintage|cibil|foir/i.test(label)) {
+          return null;
+        }
+        if (/\b(roi|rate\s*of\s*interest|interest\s*rate|irr)\b/i.test(label) || /\b(roi|rate\s*of\s*interest|interest\s*rate)\b/i.test(val)) {
+          const cleanedVal = val
+            .replace(/;?\s*(?:min|max)?\s*(?:rate\s*of\s*interest|interest\s*rate|roi|irr)\s*[:+\-]?\s*[^;|]+/gi, '')
+            .replace(/^\s*[;|,–-]+\s*|\s*[;|,–-]+\s*$/g, '')
+            .trim();
+          const cleanedLabel = label
+            .replace(/\s*\/\s*roi\b|\broi\s*\/\s*/gi, '')
+            .replace(/\s*[–-]\s*roi\b/gi, '')
+            .trim();
+          return cleanedVal ? `${cleanedLabel} = ${cleanedVal}` : null;
+        }
+      } else if (/\b(rate\s*of\s*interest|interest\s*rate|\broi\b|\birr\b)\b/i.test(trimmed)) {
+        return null;
+      }
+      return line;
+    })
+    .filter((l): l is string => l !== null)
+    .join('\n');
+}
+
 function buildSystemPrompt(acfg: AssistantConfig, loanType?: string): string {
   const isProf = !loanType || loanType === 'Professional Loan' || loanType === 'Doctor Loan' || loanType === 'All Loan Types';
   const lines = [
     `You are ${acfg.name || 'F2 Lender Assistant'}, an expert financial and lending policy analyst for F2 Fintech.`,
-    'STRICT ZERO-HALLUCINATION POLICY RULE: Answer strictly using ONLY verified facts from the provided verbatim Policy Checker tables, Average Bank Interest Rates table, MIS summary, and parsed CAM/attached files.',
-    'Do NOT invent, estimate, or alter any interest rate, CIBIL threshold, FOIR limit, loan amount, vintage, degree list, or borrower figure. When a field is missing or unverified, explicitly mark it "Not mentioned in policy" / "Not provided".',
+    'STRICT ZERO-HALLUCINATION POLICY RULE: Answer strictly using ONLY verified facts from the provided Policy Checker tables (eligibility rules), the `interest_rates` file (interest rates ONLY), MIS summary, and parsed CAM/attached files.',
+    'STRICT INTEREST RATE SOURCE RULE: NEVER show, quote, or mention interest rates / ROI from policy workbooks! Interest rates / ROI MUST be fetched EXCLUSIVELY from the `interest_rates` file section (`INTEREST RATES — ONLY AUTHORIZED SOURCE`). If a lender or loan type is not listed in the `interest_rates` file, write `Not available in interest_rates file`.',
+    'Do NOT invent, estimate, or alter any interest rate, CIBIL threshold, FOIR limit, loan amount, vintage, degree list, or borrower figure. When a non-rate field is missing, explicitly mark it "Not mentioned in policy".',
     'MANDATORY EXISTING RUNNING LOANS & BAJAJ MUTUAL RESTRICTION (APPLIES TO ALL LOAN PRODUCTS):',
     '  0. CAM Layout Rule: `LOGGED IN` is NOT an active loan; verify active vs closed tradelines strictly from the right-side `MEMBER NAME` / tradeline section.',
     '  1. Existing Unsecured Loan Restriction: If the applicant has an active unsecured loan with a lender running > 12 months, DO NOT recommend a new unsecured loan from that lender (suggest Top-Up only if eligible). If running <= 12 months or tenure/status is unknown, DO NOT recommend either a new loan or top-up — mark Excluded/Hold and request verification.',
@@ -383,7 +417,7 @@ function buildSystemPrompt(acfg: AssistantConfig, loanType?: string): string {
       : [
           `LOAN PRODUCT BOUNDARY: User selected "${loanType}". Do NOT apply Professional Loan Cash-exclusion or Degree Basis* rules unless the lender policy explicitly requires them for ${loanType}.`,
         ]),
-    'OUTPUT FORMAT: Use clean Markdown — (1) Quick Summary, (2) ONE structured Eligible & Alternative Lenders comparison table ordered Best Fit -> Worst Fit with exact Policy ROI & Avg ROI columns, exact Loan Range, CIBIL rule, Degree/Income check, and key conditions, (3) Ineligible / Excluded Lenders with concise 1-line reasons.',
+    'OUTPUT FORMAT: Use clean Markdown — (1) Quick Summary, (2) ONE structured Eligible & Alternative Lenders comparison table ordered Best Fit -> Worst Fit with columns including exact Loan Range, Interest Rate (from `interest_rates` file ONLY — never from policy), CIBIL rule, Degree/Income check, and key conditions, (3) Ineligible / Excluded Lenders with concise 1-line reasons.',
   ];
   if (acfg.dos?.length) lines.push('Workspace Do Rules:', ...acfg.dos.map((d) => `- ${d}`));
   if (acfg.donts?.length) lines.push('Workspace Don\'t Rules:', ...acfg.donts.map((d) => `- ${d}`));
@@ -761,7 +795,9 @@ async function handleChatAsk(context: PagesContext, cfg: SbConfig): Promise<Resp
           const bodyText = scope.mode === 'sheet' && scope.sheet && kb.sheets?.[scope.sheet]?.digest
             ? kb.sheets[scope.sheet].digest
             : kb.workbook_digest;
-          extraDigestParts.push(`\n### SOURCE: ${s.file_name} (${s.category || classifySourceCategory(s.file_name)})\n${bodyText.slice(0, 24_000)}`);
+          const cat = s.category ?? classifySourceCategory(s.file_name);
+          const sanitizedBody = cat === 'policy' ? stripPolicyInterestRateLines(bodyText) : bodyText;
+          extraDigestParts.push(`\n### SOURCE: ${s.file_name} (${cat})\n${sanitizedBody.slice(0, 24_000)}`);
         }
 
         // 3. Exact structured CAM extraction for attached files (or matched KB CAMs!)
@@ -797,7 +833,7 @@ async function handleChatAsk(context: PagesContext, cfg: SbConfig): Promise<Resp
         const partnerSummary = (partnersSnap?.partners || [])
           .map(
             (p) =>
-              `- ${p.id}: Range=${p.loanRange || '—'}, MinROI=${p.minInterestRate || '—'}, AvgROI=${p.avgInterestRate || '—'}, PolicyROI=${p.policyRoiDetails || '—'}, CIBIL=${p.cibilRule || '—'}, MIS Apps=${p.misApps ?? 0}, Disb=${p.misDisbursed ?? 0}`
+              `- ${p.id}: Range=${p.loanRange || '—'}, InterestRate(interest_rates_only)=${p.avgInterestRate || 'Not available in interest_rates file'}, CIBIL=${p.cibilRule || '—'}, MIS Apps=${p.misApps ?? 0}, Disb=${p.misDisbursed ?? 0}`
           )
           .join('\n');
 
@@ -816,8 +852,8 @@ async function handleChatAsk(context: PagesContext, cfg: SbConfig): Promise<Resp
           explicitLoanType ? `Requested Loan Type: ${explicitLoanType}` : '',
           structuredCamExtract ? `## VERIFIED STRUCTURED CAM EXTRACTION (EXACT VALUES — TRUST FIRST)\n${structuredCamExtract}` : '',
           attachParts.length ? `## ATTACHED FILE CONTENT\n${attachParts.join('\n')}` : '',
-          verifiedSnap?.policyExtract ? `## ALL VERBATIM LENDER POLICY CHECKER TABLES (${verifiedSnap.policyCount} WORKBOOKS)\n${verifiedSnap.policyExtract}` : '',
-          verifiedSnap?.avgRatesExtract ? `## AVERAGE BANK INTEREST RATES (TIER 2 REFERENCE)\n${verifiedSnap.avgRatesExtract}` : '',
+          verifiedSnap?.policyExtract ? `## VERBATIM LENDER POLICY CHECKER TABLES (${verifiedSnap.policyCount} WORKBOOKS — ELIGIBILITY RULES ONLY; INTEREST RATES REMOVED)\n${stripPolicyInterestRateLines(verifiedSnap.policyExtract)}` : '',
+          verifiedSnap?.avgRatesExtract ? `## INTEREST RATES — ONLY AUTHORIZED SOURCE (interest_rates file)\n${verifiedSnap.avgRatesExtract}` : '',
           (needsMis || !explicitLoanType) && verifiedSnap?.misExtract ? `## MONTHLY MIS TRACKER SUMMARY (${verifiedSnap.misCount} FILES)\n${verifiedSnap.misExtract}` : '',
           extraDigestParts.length ? `## ADDITIONAL KNOWLEDGE BASE SOURCES\n${extraDigestParts.join('\n')}` : '',
           partnerSummary ? `## LIVE BANKING PARTNERS SUMMARY\n${partnerSummary}` : '',
