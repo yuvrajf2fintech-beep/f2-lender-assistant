@@ -14,6 +14,13 @@ import type {
 import { classifySourceCategory, resolveSourceCategory } from '../../src/sourceCategory';
 import { isBankingPartnersPrompt } from '../../src/bankingPartners';
 import {
+  buildAttachedCamProfessionalExtract,
+  detectMissingPolicyGatingQuestions,
+  formatCamAttachSummaryMarkdown,
+  parseCamIncomeAndDegreeFromBytes,
+  type CamProfessionalProfile,
+} from '../_shared/camParser';
+import {
   buildClearSessionCookie,
   buildSessionCookie,
   getAuthUser,
@@ -50,6 +57,7 @@ const CHATS_KEY = 'chats.json';
 const CHAT_ATTACH_INDEX_KEY = 'attachments/index.json';
 const UPLOADS_INDEX_KEY = 'uploads/index.json';
 const SOURCES_MANIFEST_KEY = 'config/sources_manifest.json';
+const VERIFIED_ANALYTICS_SNAPSHOT_KEY = 'config/verified_analytics_snapshot.json';
 const PARTNERS_SNAPSHOT_KEY = 'config/partners_snapshot.json';
 const INTEREST_RATES_SNAPSHOT_KEY = 'config/interest_rates_snapshot.json';
 const ASSISTANT_CONFIG_KEY = 'config/assistant_config.json';
@@ -312,16 +320,74 @@ function scoreSourceRelevance(source: SourceInfo, queryTokens: string[]): number
   return score;
 }
 
-function buildSystemPrompt(acfg: AssistantConfig): string {
+interface VerifiedAnalyticsSnapshot {
+  updatedAt: string;
+  policyCount: number;
+  policySourceIds: string[];
+  avgRatesCount: number;
+  avgRatesSourceIds: string[];
+  misCount: number;
+  misSourceIds: string[];
+  policyExtract: string;
+  avgRatesExtract: string;
+  misExtract: string;
+}
+
+async function loadCamProfileForId(
+  cfg: SbConfig,
+  fid: string,
+  kbIdx: Record<string, UploadRecord>,
+  chatIdx: Record<string, UploadRecord>
+): Promise<CamProfessionalProfile | null> {
+  const isChat = fid.startsWith('chatfile:');
+  const rec = isChat ? chatIdx[fid] : kbIdx[fid];
+  if (!rec || !/\.(xlsx?|xlsm|csv)$/i.test(rec.name)) return null;
+
+  const digest = fid.replace(/^(chatfile|upload):/i, '').trim();
+  if (!digest) return null;
+  const cacheBucket = isChat ? cfg.chatsBucket : cfg.kbBucket;
+  const cacheKey = isChat ? `attachments/${digest}/cam_profile.json` : `config/cam_profiles/${digest}.json`;
+
+  const cached = await sbDownloadJson<{ parsed: CamProfessionalProfile | null }>(cfg, cacheBucket, cacheKey).catch(() => null);
+  if (cached && 'parsed' in cached) return cached.parsed;
+
+  const remoteKey = rec.remote_path || (isChat ? `attachments/${digest}/${sanitizeStorageSegment(rec.name)}` : rawUploadObjectKey(digest, rec.name));
+  const rawBucket = isChat ? cfg.chatsBucket : cfg.kbBucket;
+  const bytes = await sbDownloadBytes(cfg, rawBucket, remoteKey).catch(() => null);
+  if (!bytes) return null;
+
+  const parsed = parseCamIncomeAndDegreeFromBytes(bytes, rec.name);
+  await sbUploadJson(cfg, cacheBucket, cacheKey, { parsed }).catch(() => {});
+  return parsed;
+}
+
+function buildSystemPrompt(acfg: AssistantConfig, loanType?: string): string {
+  const isProf = !loanType || loanType === 'Professional Loan' || loanType === 'Doctor Loan' || loanType === 'All Loan Types';
   const lines = [
     `You are ${acfg.name || 'F2 Lender Assistant'}, an expert financial and lending policy analyst for F2 Fintech.`,
-    'Answer strictly using the Knowledge Base digests, banking partner snapshots, and attached file contents provided in the prompt.',
-    'Do not fabricate interest rates, eligibility criteria, or lender policies. Clearly state when a detail is not present in the provided Knowledge Base.',
-    'Use clean Markdown with structured tables and bullet points when comparing lenders or summarizing policy terms.',
+    'STRICT ZERO-HALLUCINATION POLICY RULE: Answer strictly using ONLY verified facts from the provided verbatim Policy Checker tables, Average Bank Interest Rates table, MIS summary, and parsed CAM/attached files.',
+    'Do NOT invent, estimate, or alter any interest rate, CIBIL threshold, FOIR limit, loan amount, vintage, degree list, or borrower figure. When a field is missing or unverified, explicitly mark it "Not mentioned in policy" / "Not provided".',
+    'MANDATORY EXISTING RUNNING LOANS & BAJAJ MUTUAL RESTRICTION (APPLIES TO ALL LOAN PRODUCTS):',
+    '  0. CAM Layout Rule: `LOGGED IN` is NOT an active loan; verify active vs closed tradelines strictly from the right-side `MEMBER NAME` / tradeline section.',
+    '  1. Existing Unsecured Loan Restriction: If the applicant has an active unsecured loan with a lender running > 12 months, DO NOT recommend a new unsecured loan from that lender (suggest Top-Up only if eligible). If running <= 12 months or tenure/status is unknown, DO NOT recommend either a new loan or top-up — mark Excluded/Hold and request verification.',
+    '  2. Closed Loans & Internal Bounces: Highlight any closed loan history with a lender and caution to verify internal track record/NOC/bounces before finalizing.',
+    '  3. Special Bajaj Finance & Bajaj Markets Mutual Restriction: Active Bajaj Finance loan blocks Bajaj Markets (and vice versa).',
+    ...(isProf
+      ? [
+          'PROFESSIONAL LOAN RULES (APPLIES ONLY TO PROFESSIONAL / DOCTOR LOAN):',
+          '  - Separate Cash Income vs. Income (Other Than Cash) from the CAM.',
+          '  - DO NOT consider Cash income for eligibility or FOIR.',
+          '  - Calculate FOIR strictly on Income (Other Than Cash).',
+          '  - Verify qualifying Professional Degree / Educational Qualification (Degree Basis*) per lender verbatim from each bank policy table.',
+        ]
+      : [
+          `LOAN PRODUCT BOUNDARY: User selected "${loanType}". Do NOT apply Professional Loan Cash-exclusion or Degree Basis* rules unless the lender policy explicitly requires them for ${loanType}.`,
+        ]),
+    'OUTPUT FORMAT: Use clean Markdown — (1) Quick Summary, (2) ONE structured Eligible & Alternative Lenders comparison table ordered Best Fit -> Worst Fit with exact Policy ROI & Avg ROI columns, exact Loan Range, CIBIL rule, Degree/Income check, and key conditions, (3) Ineligible / Excluded Lenders with concise 1-line reasons.',
   ];
-  if (acfg.dos?.length) lines.push('Rules to follow:', ...acfg.dos.map((d) => `- ${d}`));
-  if (acfg.donts?.length) lines.push('Avoid:', ...acfg.donts.map((d) => `- ${d}`));
-  if (acfg.policies?.trim()) lines.push(`Workspace policy:\n${acfg.policies.trim()}`);
+  if (acfg.dos?.length) lines.push('Workspace Do Rules:', ...acfg.dos.map((d) => `- ${d}`));
+  if (acfg.donts?.length) lines.push('Workspace Don\'t Rules:', ...acfg.donts.map((d) => `- ${d}`));
+  if (acfg.policies?.trim()) lines.push(`Workspace Policy:\n${acfg.policies.trim()}`);
   return lines.join('\n');
 }
 
@@ -469,15 +535,21 @@ async function handleChatAsk(context: PagesContext, cfg: SbConfig): Promise<Resp
         }
 
         send('status', { message: 'Loading Knowledge Base metadata from Supabase Storage...' });
-        const manifest = await loadManifest(cfg);
+        const [manifest, kbIdx, chatIdx] = await Promise.all([
+          loadManifest(cfg),
+          sbDownloadJson<Record<string, UploadRecord>>(cfg, cfg.kbBucket, UPLOADS_INDEX_KEY).then((x) => x || {}).catch(() => ({} as Record<string, UploadRecord>)),
+          sbDownloadJson<Record<string, UploadRecord>>(cfg, cfg.chatsBucket, CHAT_ATTACH_INDEX_KEY).then((x) => x || {}).catch(() => ({} as Record<string, UploadRecord>)),
+        ]);
         const allSources = manifest.sources || [];
 
-        // Carry over pending Loan Type clarification if user is replying to it
+        // Carry over pending Loan Type or Profile clarification if user is replying to it
         let effectiveQuestion = question;
         let attachedIds = Array.from(new Set([...(scope.files || []), ...explicitAttached]));
         let explicitLoanType = (scope.loanType || '').trim() || extractLoanType(question) || undefined;
         const prevTurn = conv!.turns.length > 0 ? conv!.turns[conv!.turns.length - 1] : null;
         const pendingClarification = prevTurn?.meta?.loanTypePrompt;
+        const pendingProfileClarification = prevTurn?.meta?.profileClarificationPrompt;
+        let answeredProfileClarification = false;
 
         if (pendingClarification) {
           const replyLoanType = extractLoanType(question) || (scope.loanType || '').trim();
@@ -489,10 +561,44 @@ async function handleChatAsk(context: PagesContext, cfg: SbConfig): Promise<Resp
               attachedIds = Array.from(new Set([...attachedIds, ...pendingClarification.attachedFileIds]));
             }
           }
+        } else if (pendingProfileClarification) {
+          answeredProfileClarification = true;
+          explicitLoanType = explicitLoanType || pendingProfileClarification.loanType;
+          const isSkip = /^(proceed|skip|continue|evaluate|go ahead|proceed with current details|use current|none|not available|na|n\/a)\b/i.test(question.trim());
+          effectiveQuestion = isSkip
+            ? `${pendingProfileClarification.originalQuestion} (Requested Loan Type: ${explicitLoanType}; User chose to proceed with current CAM/profile details)`
+            : `${pendingProfileClarification.originalQuestion} (Requested Loan Type: ${explicitLoanType}; Additional Borrower Details Provided: ${question})`;
+          if (pendingProfileClarification.attachedFileIds?.length) {
+            attachedIds = Array.from(new Set([...attachedIds, ...pendingProfileClarification.attachedFileIds]));
+          }
         }
 
+        // Parse any attached CAMs AND any KB CAM explicitly referenced by name in the question
+        const parsedAttachedCams = (
+          await Promise.all(attachedIds.map((fid) => loadCamProfileForId(cfg, fid, kbIdx, chatIdx)))
+        ).filter((p): p is CamProfessionalProfile => Boolean(p));
+
+        const qLower = effectiveQuestion.toLowerCase();
+        const matchedKbCamIds =
+          parsedAttachedCams.length === 0 && attachedIds.length === 0
+            ? allSources
+                .filter((s) => (s.category ?? classifySourceCategory(s.file_name)) === 'cam' || /^cam_report_/i.test(s.file_name))
+                .filter((s) => {
+                  const stemTokens = s.file_name.toLowerCase().split(/[^a-z0-9]+/).filter((t) => t.length >= 4 && t !== 'cam' && t !== 'report' && t !== 'xlsx' && t !== 'copy');
+                  return stemTokens.some((t) => qLower.includes(t));
+                })
+                .slice(0, 2)
+                .map((s) => s.source_id)
+            : [];
+        const parsedMatchedKbCams = (
+          await Promise.all(matchedKbCamIds.map((sid) => loadCamProfileForId(cfg, sid, kbIdx, chatIdx)))
+        ).filter((p): p is CamProfessionalProfile => Boolean(p));
+        const activeParsedCams = parsedAttachedCams.length > 0 ? parsedAttachedCams : parsedMatchedKbCams;
+        const camDetectedLoanType =
+          activeParsedCams.map((c) => extractLoanType(c.camHeader || '')).find(Boolean) || null;
+
         // Ask which type of loan before checking policies / CAM / eligibility when not yet specified
-        const isPolicyOrCamFlow = attachedIds.length > 0 || isPolicyOrEligibilityQuestion(effectiveQuestion);
+        const isPolicyOrCamFlow = attachedIds.length > 0 || activeParsedCams.length > 0 || isPolicyOrEligibilityQuestion(effectiveQuestion);
         if (
           !explicitLoanType &&
           isPolicyOrCamFlow &&
@@ -501,15 +607,18 @@ async function handleChatAsk(context: PagesContext, cfg: SbConfig): Promise<Resp
         ) {
           const kbTypes = summarizeKbLoanTypes(allSources);
           const kbCoverageText = kbTypes.length > 0 ? kbTypes.join(', ') : 'Professional Loan policies';
+          const camPreview = activeParsedCams.length > 0 ? `\n\n${formatCamAttachSummaryMarkdown(activeParsedCams)}\n` : '';
           const clarifyReply = [
-            'Before I look up the lender policies, **which type of loan** are you asking about?',
-            '',
+            camDetectedLoanType
+              ? `I noted **${camDetectedLoanType}** in the CAM header, and before checking lender policies I want to confirm: **which type of loan** would you like me to evaluate?`
+              : 'Before I look up the lender policies, **which type of loan** are you asking about?',
+            camPreview,
             '- Options: **Professional Loan**, **Personal Loan**, **Business Loan**, **Doctor Loan**, **OD / DOD**, **Home Loan / LAP**, or **All Loan Types**',
             `- **Current Knowledge Base coverage**: ${kbCoverageText}. *(Confirming the loan type ensures I only apply policies matching that product—for **Professional Loan**, Cash income is excluded, Income (Other Than Cash) calculates FOIR, and **Degree Basis\\*** applies only to Professional Loan.)*`,
           ].join('\n');
 
           const analysisMeta = {
-            intent: attachedIds.length > 0 ? 'document_audit' : 'policy_lookup',
+            intent: attachedIds.length > 0 || activeParsedCams.length > 0 ? 'document_audit' : 'policy_lookup',
             summaryLabel: 'Confirm loan type before policy lookup',
             showPartnerCards: false,
           };
@@ -527,7 +636,7 @@ async function handleChatAsk(context: PagesContext, cfg: SbConfig): Promise<Resp
               loanTypePrompt: {
                 originalQuestion: question,
                 attachedFileIds: attachedIds,
-                camDetectedLoanType: null,
+                camDetectedLoanType,
                 availableLoanTypesInKb: kbTypes,
                 options: LOAN_TYPE_OPTIONS,
               },
@@ -543,79 +652,139 @@ async function handleChatAsk(context: PagesContext, cfg: SbConfig): Promise<Resp
           return;
         }
 
+        // Quick Profile Check for missing policy-gating fields on CAM / borrower evaluations
+        const userRequestedImmediateRun = /\b(skip|proceed|evaluate now|answer directly|without asking|use current)\b/i.test(question);
+        const hasAlreadyAskedProfileBefore = conv!.turns.some((t) => Boolean(t.meta?.profileClarificationPrompt));
+        const isEligibilityEval = activeParsedCams.length > 0 || /\b(eligib|recommend|suggest|check\s+profile|best\s+(?:bank|lender))\b/i.test(effectiveQuestion);
+
+        if (
+          explicitLoanType &&
+          isEligibilityEval &&
+          !answeredProfileClarification &&
+          !hasAlreadyAskedProfileBefore &&
+          !userRequestedImmediateRun &&
+          !isBankingPartnersPrompt(question) &&
+          !isInterestRateTableQuery(question) &&
+          !(attachedIds.length > 0 && parsedAttachedCams.length === 0)
+        ) {
+          const historyText = conv!.turns.slice(-6).map((t) => `${t.question}\n${t.answer}`).join('\n');
+          const missingCheck = detectMissingPolicyGatingQuestions({
+            loanType: explicitLoanType,
+            parsedCams: activeParsedCams,
+            profile: {},
+            questionAndHistory: `${historyText}\n${effectiveQuestion}`,
+            maxQuestions: 4,
+          });
+          if (missingCheck.questions.length > 0) {
+            const preReply = [
+              missingCheck.knownSummary
+                ? `Before I finalize **${explicitLoanType}** eligibility for **${missingCheck.knownSummary}**, a few key details needed by most bank policies are missing or not provided.`
+                : `Before I finalize **${explicitLoanType}** eligibility, please share these quick details needed by most bank policies:`,
+              '',
+              'Please answer these quick questions for an accurate prediction:',
+              ...missingCheck.questions.map((qText, idx) => `${idx + 1}. ${qText}`),
+              '',
+              '*(Reply with the details above, or type **"proceed"** / click **Proceed with current details** to evaluate with what we have.)*',
+            ].join('\n');
+
+            const analysisMeta = {
+              intent: 'eligibility_match',
+              loanType: explicitLoanType,
+              summaryLabel: `Quick Profile Check (${explicitLoanType})`,
+              showPartnerCards: false,
+            };
+            send('analysis', { analysis: analysisMeta });
+            send('token', { text: preReply });
+
+            const turn: ChatTurn = {
+              question,
+              standalone: effectiveQuestion,
+              answer: preReply,
+              mode: 'Quick Profile Check',
+              meta: {
+                ...(attachedIds.length > 0 ? { files: attachedIds } : {}),
+                analysis: analysisMeta,
+                profileClarificationPrompt: {
+                  originalQuestion: effectiveQuestion,
+                  attachedFileIds: attachedIds,
+                  loanType: explicitLoanType,
+                  questions: missingCheck.questions,
+                },
+              },
+              time: nowTimestamp(),
+              scope,
+            };
+            conv!.turns.push(turn);
+            conv!.updated = nowTimestamp();
+            if (!conv!.title) conv!.title = makeTitle(question);
+            await saveChats(cfg, convs);
+            send('done', { conversation: conv, turn, maskedSecret: false });
+            return;
+          }
+        }
+
         const analysisMeta = {
-          intent: isBankingPartnersPrompt(effectiveQuestion) ? 'general_ai' : attachedIds.length > 0 ? 'eligibility_match' : 'policy_lookup',
+          intent: isBankingPartnersPrompt(effectiveQuestion) ? 'general_ai' : attachedIds.length > 0 || activeParsedCams.length > 0 ? 'eligibility_match' : 'policy_lookup',
           loanType: explicitLoanType,
-          summaryLabel: explicitLoanType ? `Loan Type: ${explicitLoanType}` : 'Knowledge Base Query',
+          summaryLabel: explicitLoanType ? `Loan Type: ${explicitLoanType}` : 'Verified KB Policy Analysis',
           showPartnerCards: isBankingPartnersPrompt(effectiveQuestion),
         };
         send('analysis', { analysis: analysisMeta });
-        send('status', { message: 'Loading relevant Knowledge Base digests from Supabase Storage...' });
+        send('status', { message: 'Loading ALL verbatim policy tables, average rates, and MIS analytics from Supabase...' });
 
-        const selectedSet = new Set((scope.sources || []).filter(Boolean));
-        const candidateSources =
-          scope.mode === 'book' && scope.source
-            ? allSources.filter((s) => s.source_id === scope.source)
-            : scope.mode === 'sheet' && scope.source
-            ? allSources.filter((s) => s.source_id === scope.source)
-            : scope.mode === 'quick' && selectedSet.size > 0 && !scope.useLatestKb
-            ? allSources.filter((s) => selectedSet.has(s.source_id))
-            : allSources;
+        // 1. Always load the complete verified analytics snapshot (ALL 12 policy checker workbooks + avg rates + compact MIS!)
+        const verifiedSnap = await sbDownloadJson<VerifiedAnalyticsSnapshot>(cfg, cfg.kbBucket, VERIFIED_ANALYTICS_SNAPSHOT_KEY).catch(() => null);
+        const snapPolicyIds = new Set(verifiedSnap?.policySourceIds || []);
+        const snapAvgIds = new Set(verifiedSnap?.avgRatesSourceIds || []);
 
-        const queryTokens = Array.from(
-          new Set(
-            effectiveQuestion
-              .toLowerCase()
-              .split(/[^a-z0-9]+/)
-              .filter((t) => t.length >= 3 && !['the', 'and', 'for', 'with', 'what', 'which', 'are', 'our', 'can', 'from', 'that', 'this', 'about', 'loan', 'loans'].includes(t))
-          )
-        );
+        // 2. Also fetch digests for any NEW policy / avg_rates files uploaded after the snapshot (or explicitly selected book/sheet)
+        const extraSources = allSources.filter((s) => {
+          const cat = s.category ?? classifySourceCategory(s.file_name);
+          if (scope.mode === 'book' || scope.mode === 'sheet') {
+            return s.source_id === scope.source;
+          }
+          if (cat === 'policy' && !snapPolicyIds.has(s.source_id)) return true;
+          if (cat === 'avg_rates' && !snapAvgIds.has(s.source_id)) return true;
+          return false;
+        });
 
-        const ranked = [...(candidateSources.length ? candidateSources : allSources)]
-          .sort((a, b) => scoreSourceRelevance(b, queryTokens) - scoreSourceRelevance(a, queryTokens))
-          .slice(0, scope.mode === 'book' || scope.mode === 'sheet' ? 1 : 8);
-
-        const digestParts: string[] = [];
-        let totalChars = 0;
-        const maxDigestBudget = 90_000;
-
-        const loadedDigests = await Promise.all(
-          ranked.map(async (s) => {
+        const extraDigestParts: string[] = [];
+        const loadedExtra = await Promise.all(
+          extraSources.slice(0, 12).map(async (s) => {
             const key = await kbDigestObjectKey(s.source_id);
             const kb = await sbDownloadJson<KnowledgeBaseData>(cfg, cfg.kbBucket, key).catch(() => null);
             return { s, kb };
           })
         );
-
-        for (const { s, kb } of loadedDigests) {
+        for (const { s, kb } of loadedExtra) {
           if (!kb?.workbook_digest) continue;
-          if (totalChars >= maxDigestBudget) break;
-          const header = `\n### SOURCE: ${s.file_name} (${s.category || classifySourceCategory(s.file_name)})\n`;
-          let bodyText = kb.workbook_digest;
-          if (scope.mode === 'sheet' && scope.sheet && kb.sheets?.[scope.sheet]?.digest) {
-            bodyText = kb.sheets[scope.sheet].digest;
-          }
-          const remaining = maxDigestBudget - totalChars;
-          const sliced = bodyText.length > remaining ? bodyText.slice(0, remaining) + '\n...[truncated]' : bodyText;
-          digestParts.push(header + sliced);
-          totalChars += sliced.length;
+          const bodyText = scope.mode === 'sheet' && scope.sheet && kb.sheets?.[scope.sheet]?.digest
+            ? kb.sheets[scope.sheet].digest
+            : kb.workbook_digest;
+          extraDigestParts.push(`\n### SOURCE: ${s.file_name} (${s.category || classifySourceCategory(s.file_name)})\n${bodyText.slice(0, 24_000)}`);
         }
 
-        // Include attached chat files (chatfile:* from chats bucket)
+        // 3. Exact structured CAM extraction for attached files (or matched KB CAMs!)
+        const isProfLoan = !explicitLoanType || explicitLoanType === 'Professional Loan' || explicitLoanType === 'Doctor Loan' || explicitLoanType === 'All Loan Types';
+        const structuredCamExtract = activeParsedCams.length > 0
+          ? buildAttachedCamProfessionalExtract(activeParsedCams, isProfLoan)
+          : '';
+
+        // 4. Raw chunks for non-CAM attached files (or supplemental detail for attached CAMs)
         const attachParts: string[] = [];
         for (const fid of attachedIds) {
           if (fid.startsWith('chatfile:')) {
             const digest = fid.slice('chatfile:'.length).trim();
             const pts = await sbDownloadJson<ChunkPoint[]>(cfg, cfg.chatsBucket, `attachments/${digest}/chunks.json`).catch(() => null);
             if (pts && pts.length > 0) {
-              const txt = pts.map((p) => `[${p.payload.sheet_name}]\n${p.payload.text}`).join('\n\n').slice(0, 30_000);
-              attachParts.push(`\n### ATTACHED FILE: ${pts[0].payload.file_name}\n${txt}`);
+              const txt = pts.map((p) => `[${p.payload.sheet_name}]\n${p.payload.text}`).join('\n\n').slice(0, 40_000);
+              attachParts.push(`\n### ATTACHED FILE RAW DATA: ${pts[0].payload.file_name}\n${txt}`);
             }
           } else {
             const key = await kbDigestObjectKey(fid);
             const kb = await sbDownloadJson<KnowledgeBaseData>(cfg, cfg.kbBucket, key).catch(() => null);
             if (kb?.workbook_digest) {
-              attachParts.push(`\n### ATTACHED FILE: ${kb.file_name}\n${kb.workbook_digest.slice(0, 30_000)}`);
+              attachParts.push(`\n### ATTACHED FILE RAW DATA: ${kb.file_name}\n${kb.workbook_digest.slice(0, 40_000)}`);
             }
           }
         }
@@ -641,20 +810,27 @@ async function handleChatAsk(context: PagesContext, cfg: SbConfig): Promise<Resp
           .map((s) => `- ${s.file_name} [${s.category || classifySourceCategory(s.file_name)}] (${s.chunks} chunks, ${s.kb_status})`)
           .join('\n');
 
+        const needsMis = /\b(mis|tracker|disburs|reject|bounce|login|pipeline|month|jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec|2026|remark|poc|trend)\b/i.test(effectiveQuestion);
+
         const userPrompt = [
           explicitLoanType ? `Requested Loan Type: ${explicitLoanType}` : '',
+          structuredCamExtract ? `## VERIFIED STRUCTURED CAM EXTRACTION (EXACT VALUES — TRUST FIRST)\n${structuredCamExtract}` : '',
+          attachParts.length ? `## ATTACHED FILE CONTENT\n${attachParts.join('\n')}` : '',
+          verifiedSnap?.policyExtract ? `## ALL VERBATIM LENDER POLICY CHECKER TABLES (${verifiedSnap.policyCount} WORKBOOKS)\n${verifiedSnap.policyExtract}` : '',
+          verifiedSnap?.avgRatesExtract ? `## AVERAGE BANK INTEREST RATES (TIER 2 REFERENCE)\n${verifiedSnap.avgRatesExtract}` : '',
+          (needsMis || !explicitLoanType) && verifiedSnap?.misExtract ? `## MONTHLY MIS TRACKER SUMMARY (${verifiedSnap.misCount} FILES)\n${verifiedSnap.misExtract}` : '',
+          extraDigestParts.length ? `## ADDITIONAL KNOWLEDGE BASE SOURCES\n${extraDigestParts.join('\n')}` : '',
+          partnerSummary ? `## LIVE BANKING PARTNERS SUMMARY\n${partnerSummary}` : '',
           `## Knowledge Base Manifest (${allSources.length} files)\n${manifestLines}`,
-          partnerSummary ? `## Live Banking Partners Summary\n${partnerSummary}` : '',
-          attachParts.length ? `## Attached Files in This Chat\n${attachParts.join('\n')}` : '',
-          digestParts.length ? `## Retrieved Knowledge Base Digests\n${digestParts.join('\n')}` : '',
           historyBlock ? `## Recent Conversation Memory\n${historyBlock}` : '',
           `## User Question\n${effectiveQuestion}`,
         ]
           .filter(Boolean)
           .join('\n\n');
 
+        const policyCountLoaded = (verifiedSnap?.policyCount || 0) + loadedExtra.filter((d) => d.kb).length;
         send('status', {
-          message: `Checked ${loadedDigests.filter((d) => d.kb).length} KB digest(s)${attachParts.length ? ` + ${attachParts.length} attached file(s)` : ''}. Generating answer...`,
+          message: `Loaded ${policyCountLoaded} policy/KB source(s)${activeParsedCams.length ? ` + ${activeParsedCams.length} parsed CAM profile(s)` : ''}${attachParts.length ? ` + ${attachParts.length} attached file(s)` : ''}. Generating answer...`,
         });
 
         const model = settings.model || DEFAULT_MODEL;
@@ -672,7 +848,7 @@ async function handleChatAsk(context: PagesContext, cfg: SbConfig): Promise<Resp
             max_tokens: Math.min(8192, Math.max(512, settings.final_tokens || 4096)),
             chat_template_kwargs: { enable_thinking: false },
             messages: [
-              { role: 'system', content: buildSystemPrompt(acfg) },
+              { role: 'system', content: buildSystemPrompt(acfg, explicitLoanType) },
               { role: 'user', content: userPrompt },
             ],
           }),
@@ -734,7 +910,7 @@ async function handleChatAsk(context: PagesContext, cfg: SbConfig): Promise<Resp
           meta: {
             ...(attachedIds.length > 0 ? { files: attachedIds } : {}),
             analysis: analysisMeta,
-            note: `Supabase KB: ${loadedDigests.filter((d) => d.kb).length} digest(s)`,
+            note: `Supabase KB: ${policyCountLoaded} policy/KB source(s)${activeParsedCams.length ? ` + ${activeParsedCams.length} parsed CAM` : ''}`,
           },
           time: nowTimestamp(),
           scope,
@@ -1321,9 +1497,11 @@ async function handleApi(context: PagesContext): Promise<Response> {
             ...c,
           },
         }));
+        const camParsed = /\.(xlsx?|xlsm|csv)$/i.test(name) ? parseCamIncomeAndDegreeFromBytes(bytes, name) : null;
         await Promise.all([
           sbUploadBytes(cfg, cfg.chatsBucket, rKey, bytes, guessContentType(name)),
           sbUploadJson(cfg, cfg.chatsBucket, `attachments/${digest}/chunks.json`, pts),
+          sbUploadJson(cfg, cfg.chatsBucket, `attachments/${digest}/cam_profile.json`, { parsed: camParsed }),
         ]);
         index[sid] = {
           name,
@@ -1407,17 +1585,25 @@ async function handleApi(context: PagesContext): Promise<Response> {
     const names = validIds.map((fid) => merged[fid].name).join(', ');
     const manifest = await loadManifest(cfg);
     const kbTypes = summarizeKbLoanTypes(manifest.sources || []);
+    const parsedCams = (
+      await Promise.all(validIds.map((fid) => loadCamProfileForId(cfg, fid, kbIdx, chatIdx)))
+    ).filter((p): p is CamProfessionalProfile => Boolean(p));
+    const camDetected = parsedCams.map((c) => extractLoanType(c.camHeader || '')).find(Boolean) || null;
+    const isCamAttachment = Boolean(camDetected) || parsedCams.length > 0 || validIds.some((fid) => /cam|appraisal/i.test(merged[fid]?.name || ''));
+    const camPreviewMd = parsedCams.length > 0 ? `\n\n${formatCamAttachSummaryMarkdown(parsedCams)}` : '';
     const turn: ChatTurn = {
       question: `Attached: ${names}`,
       standalone: `Attached: ${names}`,
-      answer: `I've attached **${names}**.\n\nWhich **type of loan** would you like me to check policies and recommend lenders for? *(For **Professional Loan**, Cash income is excluded—only **Income (Other Than Cash)** is used to calculate FOIR, and **Degree Basis\\*** eligibility applies only to Professional Loan. Currently the Knowledge Base primarily contains ${kbTypes.join(', ') || 'Professional Loan'} policies; select a loan type below or type your question.)*`,
+      answer: isCamAttachment
+        ? `I've stored **${names}**.${camDetected ? ` The CAM header specifies **${camDetected}**.` : ''}${camPreviewMd}\n\nWhich **type of loan** would you like me to check policies and recommend lenders for? *(For **Professional Loan**, Cash income is excluded—only **Income (Other Than Cash)** is used to calculate FOIR, and **Degree Basis\\*** eligibility applies only to Professional Loan. Currently the Knowledge Base primarily contains ${kbTypes.join(', ') || 'Professional Loan'} policies; select a loan type below or type your question.)*`
+        : `I've attached **${names}**.\n\nWhich **type of loan** would you like me to check policies and recommend lenders for? *(Currently the Knowledge Base primarily contains ${kbTypes.join(', ') || 'Professional Loan'} policies; select a loan type below or type your question.)*`,
       mode: 'Assistant',
       meta: {
         files: validIds,
         loanTypePrompt: {
           originalQuestion: `Evaluate the attached file (${names}) and recommend eligible lenders strictly from the Knowledge Base policies.`,
           attachedFileIds: validIds,
-          camDetectedLoanType: null,
+          camDetectedLoanType: camDetected,
           availableLoanTypesInKb: kbTypes,
           options: LOAN_TYPE_OPTIONS,
         },
