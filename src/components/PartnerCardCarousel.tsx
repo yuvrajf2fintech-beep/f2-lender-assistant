@@ -399,112 +399,12 @@ export const PartnerCardCarousel: React.FC<PartnerCardCarouselProps> = ({
                       </p>
                     </div>
 
-                    <div className="grid grid-cols-2 gap-1.5 text-[11px]">
+                    <div className="grid grid-cols-1 gap-1.5 text-[11px]">
                       <div className="rounded-xl bg-black/45 border border-white/15 px-2.5 py-1.5 backdrop-blur-sm">
                         <div className="text-[10px] text-white/60">Ticket / Scope</div>
                         <div className="font-semibold text-white truncate" title={partner.loanRange}>
                           {partner.loanRange}
                         </div>
-                      </div>
-                      <div className="rounded-xl bg-black/45 border border-white/15 px-2.5 py-1.5 backdrop-blur-sm">
-                        {(() => {
-                          if (partitionFilter !== 'all') {
-                            const part = getPartnerPartition(partner, partitionFilter);
-                            const tooltip = `${part.label}: ${part.rate} (${
-                              part.rateSource === 'policy'
-                                ? 'Official Policy'
-                                : part.rateSource === 'avg_rates'
-                                ? partner.avgInterestRateSource || 'Average Interest Rate sheet'
-                                : 'No rate stated'
-                            })`;
-                            if (part.rateSource === 'policy') {
-                              return (
-                                <>
-                                  <div className="text-[10px] text-white/65">{part.label} · Policy</div>
-                                  <div className="font-semibold truncate text-amber-200" title={tooltip}>
-                                    {part.rate}
-                                  </div>
-                                </>
-                              );
-                            }
-                            if (part.rateSource === 'avg_rates') {
-                              return (
-                                <>
-                                  <div className="text-[10px] text-cyan-200/85">{part.label} · Avg Rate</div>
-                                  <div className="font-semibold truncate text-cyan-200" title={tooltip}>
-                                    {part.rate}
-                                  </div>
-                                </>
-                              );
-                            }
-                            return (
-                              <>
-                                <div className="text-[10px] text-white/60">{part.label} Rate</div>
-                                <div className="font-semibold truncate text-white/70" title={tooltip}>
-                                  {part.rate}
-                                </div>
-                              </>
-                            );
-                          }
-
-                          const hasPolicyRate = partner.interestRateSource
-                            ? partner.interestRateSource === 'policy'
-                            : hasDocumentedPolicyRate(partner.minInterestRate);
-                          const hasAvgRate = Boolean(partner.avgInterestRate);
-                          const tooltip = [
-                            hasPolicyRate
-                              ? `Policy Rate: ${partner.minInterestRate}`
-                              : 'Policy Rate: —',
-                            hasAvgRate
-                              ? `Avg Interest Rate (${partner.avgInterestRateSource || 'KB Sheet'}): ${
-                                  partner.avgInterestRateDetail || partner.avgInterestRate
-                                }`
-                              : null,
-                          ]
-                            .filter(Boolean)
-                            .join(' | ');
-
-                          if (hasPolicyRate) {
-                            return (
-                              <>
-                                <div className="text-[10px] text-white/60">
-                                  {hasAvgRate ? 'Interest Rate · Policy' : 'Interest Rate'}
-                                </div>
-                                <div className="font-semibold truncate text-amber-200" title={tooltip}>
-                                  {partner.minInterestRate}
-                                </div>
-                                {hasAvgRate && (
-                                  <div className="text-[9.5px] text-cyan-200/85 truncate" title={tooltip}>
-                                    Avg: {partner.avgInterestRate}
-                                  </div>
-                                )}
-                              </>
-                            );
-                          }
-                          if (hasAvgRate) {
-                            return (
-                              <>
-                                <div className="text-[10px] text-cyan-200/80">Avg Interest Rate</div>
-                                <div className="font-semibold truncate text-cyan-200" title={tooltip}>
-                                  {partner.avgInterestRate}
-                                </div>
-                                <div className="text-[9.5px] text-white/55 truncate" title={tooltip}>
-                                  Interest Rate sheet
-                                </div>
-                              </>
-                            );
-                          }
-                          return (
-                            <>
-                              <div className="text-[10px] text-white/60">Interest Rate</div>
-                              <div className="font-semibold truncate text-white/70" title={tooltip}>
-                                {partner.minInterestRate && !/not in policy/i.test(partner.minInterestRate)
-                                  ? partner.minInterestRate
-                                  : '—'}
-                              </div>
-                            </>
-                          );
-                        })()}
                       </div>
                     </div>
 
@@ -512,11 +412,10 @@ export const PartnerCardCarousel: React.FC<PartnerCardCarouselProps> = ({
                     <div className="grid grid-cols-3 gap-1 text-[10px]">
                       {getDefaultPartitions(partner).map((part) => {
                         const isSelectedPart = partitionFilter === part.key;
-                        const shortRate = part.rate.replace(/\s*p\.a\.?/i, '').trim();
+                        const displayRate = part.rateSource === 'policy' ? '—' : part.rate;
+                        const shortRate = displayRate.replace(/\s*p\.a\.?/i, '').trim();
                         const toneClass =
-                          part.rateSource === 'policy'
-                            ? 'text-amber-200'
-                            : part.rateSource === 'avg_rates'
+                          part.rateSource === 'avg_rates'
                             ? 'text-cyan-200'
                             : part.available
                             ? 'text-zinc-200'
@@ -524,10 +423,8 @@ export const PartnerCardCarousel: React.FC<PartnerCardCarouselProps> = ({
                         return (
                           <div
                             key={part.key}
-                            title={`${part.label}: ${part.rate} (${
-                              part.rateSource === 'policy'
-                                ? 'Official Policy'
-                                : part.rateSource === 'avg_rates'
+                            title={`${part.label}: ${displayRate} (${
+                              part.rateSource === 'avg_rates'
                                 ? 'Avg Interest Rate sheet'
                                 : part.available
                                 ? 'Policy file uploaded'
@@ -693,31 +590,10 @@ export const PartnerCardCarousel: React.FC<PartnerCardCarouselProps> = ({
                       return (
                         <span
                           className={`shrink-0 ${
-                            part.rateSource === 'policy'
-                              ? 'text-amber-200'
-                              : part.rateSource === 'avg_rates'
-                              ? 'text-cyan-200'
-                              : 'text-white/70'
+                            part.rateSource === 'avg_rates' ? 'text-cyan-200' : 'text-white/70'
                           }`}
                         >
-                          {part.rate}
-                        </span>
-                      );
-                    }
-                    const hasPolicyRate = partner.interestRateSource
-                      ? partner.interestRateSource === 'policy'
-                      : hasDocumentedPolicyRate(partner.minInterestRate);
-                    if (hasPolicyRate) {
-                      return (
-                        <span
-                          className="shrink-0 text-amber-200"
-                          title={
-                            partner.avgInterestRate
-                              ? `Policy: ${partner.minInterestRate} | Avg: ${partner.avgInterestRateDetail || partner.avgInterestRate}`
-                              : partner.minInterestRate
-                          }
-                        >
-                          {partner.minInterestRate}
+                          {part.rateSource === 'avg_rates' ? part.rate : '—'}
                         </span>
                       );
                     }
@@ -731,13 +607,7 @@ export const PartnerCardCarousel: React.FC<PartnerCardCarouselProps> = ({
                         </span>
                       );
                     }
-                    return (
-                      <span className="shrink-0 text-white/70">
-                        {partner.minInterestRate && !/not in policy/i.test(partner.minInterestRate)
-                          ? partner.minInterestRate
-                          : '—'}
-                      </span>
-                    );
+                    return <span className="shrink-0 text-white/70">—</span>;
                   })()}
                 </div>
               </div>
