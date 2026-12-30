@@ -38,7 +38,7 @@ export const BANKING_PARTNERS: BankingPartnerCardData[] = [
     logoUrl: '/bank-logos/Bajaj.png',
     tagline: 'Bajaj Finance - Professional Loan',
     loanRange: '₹50K – ₹80L',
-    minInterestRate: '8.5% p.a.',
+    minInterestRate: '—',
     cibilRule: '12–108M Tenure · No CIBIL listed',
     misApps: 928,
     misDisbursed: 251,
@@ -57,7 +57,7 @@ export const BANKING_PARTNERS: BankingPartnerCardData[] = [
     logoUrl: '/bank-logos/ABFL.png',
     tagline: 'ABFL - Professional Loan',
     loanRange: '₹2L – ₹75L',
-    minInterestRate: '14% p.a.',
+    minInterestRate: '—',
     cibilRule: '750 CIBIL · 3Y Vintage',
     misApps: 792,
     misDisbursed: 227,
@@ -76,7 +76,7 @@ export const BANKING_PARTNERS: BankingPartnerCardData[] = [
     logoUrl: '/bank-logos/Chola.png',
     tagline: 'Cholamandalam - Business & Professional Loan',
     loanRange: '₹3L – ₹75L',
-    minInterestRate: 'Not in policy',
+    minInterestRate: '—',
     cibilRule: '675+ CIBIL; ≤7 enq/3m (Dr/CA)',
     misApps: 483,
     misDisbursed: 128,
@@ -95,7 +95,7 @@ export const BANKING_PARTNERS: BankingPartnerCardData[] = [
     logoUrl: '/bank-logos/Tata_Capital.png',
     tagline: 'Tata - Professional Loan',
     loanRange: '₹5L – ₹30L',
-    minInterestRate: 'Not in policy',
+    minInterestRate: '—',
     cibilRule: '725+ CIBIL for MBBS/MD/CA/CS',
     misApps: 367,
     misDisbursed: 74,
@@ -114,7 +114,7 @@ export const BANKING_PARTNERS: BankingPartnerCardData[] = [
     logoUrl: '/bank-logos/L_and_T.png',
     tagline: 'L&T - Professional Loan',
     loanRange: 'Up to ₹1 Cr (ABB)',
-    minInterestRate: '14.5% p.a.',
+    minInterestRate: '—',
     cibilRule: '720+ CIBIL; 0/-1 not considered',
     misApps: 227,
     misDisbursed: 45,
@@ -133,7 +133,7 @@ export const BANKING_PARTNERS: BankingPartnerCardData[] = [
     logoUrl: '/bank-logos/Godrej_Capital.png',
     tagline: 'Godrej - Professional Loan',
     loanRange: 'Up to ₹2 Cr (Doctors)',
-    minInterestRate: '13% p.a.',
+    minInterestRate: '—',
     cibilRule: '700+ CIBIL; 650+ for Cat A/B',
     misApps: 152,
     misDisbursed: 15,
@@ -152,7 +152,7 @@ export const BANKING_PARTNERS: BankingPartnerCardData[] = [
     logoUrl: '/bank-logos/Poonawalla.png',
     tagline: 'Poonawalla - Professional Loan',
     loanRange: '₹1L – ₹75L',
-    minInterestRate: '13% p.a.',
+    minInterestRate: '—',
     cibilRule: '750+ CIBIL · Clean repayment track',
     misApps: 112,
     misDisbursed: 14,
@@ -171,7 +171,7 @@ export const BANKING_PARTNERS: BankingPartnerCardData[] = [
     logoUrl: '/bank-logos/Bajaj_Market.webp?v=2',
     tagline: 'Bajaj Market - CA & Doctor Professional Loan',
     loanRange: '₹2L – ₹50L',
-    minInterestRate: 'Not in policy',
+    minInterestRate: '—',
     cibilRule: 'CIBIL ≥685–775 per profile',
     misApps: 91,
     misDisbursed: 19,
@@ -189,8 +189,8 @@ export const BANKING_PARTNERS: BankingPartnerCardData[] = [
     classification: 'NBFC',
     logoUrl: '/bank-logos/Credit_Saison.png',
     tagline: 'Credit Saison - SEP Loan',
-    loanRange: 'Not in policy',
-    minInterestRate: 'Not in policy',
+    loanRange: '—',
+    minInterestRate: '—',
     cibilRule: 'Typically 650+ CIBIL score',
     misApps: 27,
     misDisbursed: 6,
@@ -207,10 +207,10 @@ export const BANKING_PARTNERS: BankingPartnerCardData[] = [
     shortName: 'ICICI Bank',
     classification: 'Private Bank',
     logoUrl: '/bank-logos/ICICI.png',
-    tagline: 'Policy document not uploaded yet in Knowledge Base',
-    loanRange: 'Policy not uploaded',
-    minInterestRate: 'Not in policy',
-    cibilRule: 'Upload policy workbook in KB',
+    tagline: 'Lending partner',
+    loanRange: '—',
+    minInterestRate: '—',
+    cibilRule: 'See Knowledge Base',
     misApps: 27,
     misDisbursed: 13,
     misDisbursedNet: '₹3.15 Cr',
@@ -228,7 +228,7 @@ export const BANKING_PARTNERS: BankingPartnerCardData[] = [
     logoUrl: '/bank-logos/SMFG.png',
     tagline: 'SMFG - Professional Loan',
     loanRange: '₹1L – ₹30L',
-    minInterestRate: 'Not in policy',
+    minInterestRate: '—',
     cibilRule: 'Max 10 inquiries in 3 months',
     misApps: 27,
     misDisbursed: 4,
@@ -247,7 +247,7 @@ export const BANKING_PARTNERS: BankingPartnerCardData[] = [
     logoUrl: '/bank-logos/HDFC.png',
     tagline: 'HDFC Bank - Business Loan',
     loanRange: 'Up to ₹2 Cr (CGTMSE)',
-    minInterestRate: 'Not in policy',
+    minInterestRate: '—',
     cibilRule: 'Valid GST + 2Y vintage + profit',
     misApps: 21,
     misDisbursed: 10,
@@ -264,10 +264,10 @@ export const BANKING_PARTNERS: BankingPartnerCardData[] = [
     shortName: 'IDFC First Bank',
     classification: 'Private Bank',
     logoUrl: '/bank-logos/IDFC.png',
-    tagline: 'Policy document not uploaded yet in Knowledge Base',
-    loanRange: 'Policy not uploaded',
-    minInterestRate: 'Not in policy',
-    cibilRule: 'Upload policy workbook in KB',
+    tagline: 'Lending partner',
+    loanRange: '—',
+    minInterestRate: '—',
+    cibilRule: 'See Knowledge Base',
     misApps: 20,
     misDisbursed: 6,
     misDisbursedNet: '₹1.58 Cr',
@@ -285,7 +285,7 @@ export const BANKING_PARTNERS: BankingPartnerCardData[] = [
     logoUrl: '/bank-logos/Axis.png',
     tagline: 'Axis - Professional Loan',
     loanRange: '₹14L – ₹35L',
-    minInterestRate: '9.99% p.a.',
+    minInterestRate: '—',
     cibilRule: '700+ CIBIL · 5 Enq/30d',
     misApps: 14,
     misDisbursed: 2,
@@ -304,7 +304,7 @@ export const BANKING_PARTNERS: BankingPartnerCardData[] = [
     logoUrl: '/bank-logos/Bandhan.png',
     tagline: 'Bandhan Bank - Professional Loan',
     loanRange: '₹2L – ₹40L',
-    minInterestRate: 'Not in policy',
+    minInterestRate: '—',
     cibilRule: 'Min 700 CIBIL · ≤5 Enq',
     misApps: 4,
     misDisbursed: 1,
@@ -335,23 +335,12 @@ export function mergePartnersWithLiveKb(liveStats?: LivePartnerKbStats[] | null)
     }
 
     const hasPolicy = live.matchedPolicyFiles.length > 0;
-    const avgFallbackNote = live.avgInterestRateSource
-      ? ` If the policy does not state an interest rate, use the secondary rate from the Knowledge Base interest-rate file (${live.avgInterestRateSource}) and clearly note it is from the Average Bank Interest Rates table rather than the official policy.`
-      : ' If the policy does not state an interest rate, check any uploaded Average Bank Interest Rates / interest-rate file in the Knowledge Base as secondary fallback and clearly note it is not from the official policy.';
     const promptForPartner = hasPolicy
-      ? `Using ${partner.name}'s uploaded policy document(s) in the Knowledge Base (${livePolicySource}) as primary authority, explain who can apply, loan limits, interest rate, CIBIL, vintage/age, and required documents in simple, easy-to-read plain English.${avgFallbackNote}`
-      : `Check what verified details exist for ${partner.name} in the uploaded Knowledge Base documents (including any uploaded Average Bank Interest Rates / interest-rate file) in simple plain English, and clearly note if no standalone policy file is uploaded.`;
+      ? `Using ${partner.name}'s uploaded policy document(s) in the Knowledge Base (${livePolicySource}), explain who can apply, loan limits, interest rate, CIBIL, vintage/age, and required documents in simple, easy-to-read plain English.`
+      : `Check what verified details exist for ${partner.name} in the uploaded Knowledge Base documents in simple plain English.`;
 
-    const rawRate = live.minInterestRate || 'Not in policy';
-    const hasPolicyRate = live.interestRateSource
-      ? live.interestRateSource === 'policy'
-      : hasDocumentedPolicyRate(rawRate);
-    const interestRateSource: 'policy' | 'avg_rates' | 'none' = hasPolicyRate
-      ? 'policy'
-      : live.avgInterestRate
-      ? 'avg_rates'
-      : 'none';
-    const minInterestRate = hasPolicyRate ? rawRate : live.avgInterestRate || rawRate;
+    const interestRateSource: 'avg_rates' | 'none' = live.avgInterestRate ? 'avg_rates' : 'none';
+    const minInterestRate = live.avgInterestRate || '—';
 
     return {
       ...partner,
@@ -362,7 +351,7 @@ export function mergePartnersWithLiveKb(liveStats?: LivePartnerKbStats[] | null)
       avgInterestRateDetail: live.avgInterestRateDetail,
       avgInterestRateSource: live.avgInterestRateSource,
       loanPartitions: live.loanPartitions,
-      policyRoiDetails: live.policyRoiDetails,
+      policyRoiDetails: '',
       interestRateSource,
       cibilRule: live.cibilRule || partner.cibilRule,
       misApps: live.misApps,

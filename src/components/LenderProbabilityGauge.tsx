@@ -285,7 +285,7 @@ export const LenderProbabilityGauge: React.FC<LenderProbabilityGaugeProps> = ({ 
 
           {unscored.length > 0 && (
             <div className="pt-1.5 text-[11px] text-zinc-500 flex flex-wrap items-center gap-1.5">
-              <span>Not scored (Policy not uploaded):</span>
+              <span>Not scored:</span>
               {unscored.map((u) => (
                 <span
                   key={u.lender}

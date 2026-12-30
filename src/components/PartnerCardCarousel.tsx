@@ -1,7 +1,7 @@
 import React, { useMemo, useState } from 'react';
 import { motion } from 'motion/react';
 import { ArrowLeft, ArrowRight, LayoutGrid, RotateCw, Sparkles } from 'lucide-react';
-import { BANKING_PARTNERS, hasDocumentedPolicyRate, type BankingPartnerCardData } from '../bankingPartners';
+import { BANKING_PARTNERS, type BankingPartnerCardData } from '../bankingPartners';
 import type { PartnerLoanPartition, PartnerLoanPartitionKey } from '../types';
 
 type PartitionFilter = 'all' | PartnerLoanPartitionKey;
@@ -17,16 +17,13 @@ function getDefaultPartitions(partner: BankingPartnerCardData): PartnerLoanParti
   if (partner.loanPartitions && partner.loanPartitions.length === 3) {
     return partner.loanPartitions;
   }
-  const hasPolicyRate = partner.interestRateSource
-    ? partner.interestRateSource === 'policy'
-    : hasDocumentedPolicyRate(partner.minInterestRate);
   return [
     {
       key: 'professional',
       label: 'Professional',
       available: true,
-      rate: hasPolicyRate ? partner.minInterestRate || '—' : partner.avgInterestRate || '—',
-      rateSource: hasPolicyRate ? 'policy' : partner.avgInterestRate ? 'avg_rates' : 'none',
+      rate: partner.avgInterestRate || '—',
+      rateSource: partner.avgInterestRate ? 'avg_rates' : 'none',
       hasPolicy: Boolean(partner.hasKbEvidence ?? true),
     },
     {
@@ -263,7 +260,7 @@ export const PartnerCardCarousel: React.FC<PartnerCardCarouselProps> = ({
         <>
           {/* 3D Circular Arc Stage */}
           <div
-            className="relative mx-auto h-[490px] sm:h-[504px] w-full flex items-center justify-center overflow-hidden"
+            className="relative mx-auto h-[462px] sm:h-[476px] w-full flex items-center justify-center overflow-hidden"
             style={{ perspective: '1200px' }}
           >
             {/* Subtle circular orbit ring behind cards */}
@@ -340,7 +337,7 @@ export const PartnerCardCarousel: React.FC<PartnerCardCarouselProps> = ({
                       rotateBy(delta);
                     }
                   }}
-                  className={`absolute w-[284px] sm:w-[318px] h-[456px] sm:h-[470px] rounded-[24px] border p-5 flex flex-col justify-between select-none overflow-hidden transition-shadow duration-300 ${
+                  className={`absolute w-[284px] sm:w-[318px] h-[430px] sm:h-[444px] rounded-[24px] border p-5 flex flex-col justify-between select-none overflow-hidden transition-shadow duration-300 ${
                     isCenter
                       ? 'border-white/30 cursor-default shadow-[0_24px_60px_rgba(0,0,0,0.65)]'
                       : 'border-white/15 cursor-pointer shadow-[0_14px_34px_rgba(0,0,0,0.45)]'
@@ -416,12 +413,10 @@ export const PartnerCardCarousel: React.FC<PartnerCardCarouselProps> = ({
                       <div className="grid grid-cols-3 gap-1 text-[10px]">
                       {getDefaultPartitions(partner).map((part) => {
                         const isSelectedPart = partitionFilter === part.key;
-                        const displayRate = part.rate || '—';
+                        const displayRate = part.rateSource === 'avg_rates' ? part.rate : '—';
                         const shortRate = displayRate.replace(/\s*p\.a\.?/i, '').trim();
                         const toneClass =
-                          part.rateSource === 'policy'
-                            ? 'text-amber-200'
-                            : part.rateSource === 'avg_rates'
+                          part.rateSource === 'avg_rates'
                             ? 'text-cyan-200'
                             : part.available
                             ? 'text-zinc-200'
@@ -429,15 +424,7 @@ export const PartnerCardCarousel: React.FC<PartnerCardCarouselProps> = ({
                         return (
                           <div
                             key={part.key}
-                            title={`${part.label}: ${displayRate} (${
-                              part.rateSource === 'policy'
-                                ? 'Policy file'
-                                : part.rateSource === 'avg_rates'
-                                ? 'Avg Interest Rate sheet'
-                                : part.available
-                                ? 'Policy file uploaded'
-                                : 'Not listed'
-                            })`}
+                            title={`${part.label}: ${displayRate}`}
                             className={`rounded-lg px-2 py-1 border backdrop-blur-sm ${
                               isSelectedPart
                                 ? 'bg-teal-500/25 border-teal-300/60'
@@ -454,32 +441,6 @@ export const PartnerCardCarousel: React.FC<PartnerCardCarouselProps> = ({
                         );
                       })}
                       </div>
-                      {(() => {
-                        const hasPolicy = partner.interestRateSource
-                          ? partner.interestRateSource === 'policy'
-                          : hasDocumentedPolicyRate(partner.minInterestRate);
-                        const policyText = hasPolicy && partner.minInterestRate ? partner.minInterestRate : '—';
-                        const policyTitle = hasPolicy
-                          ? partner.policyRoiDetails || partner.minInterestRate || 'Policy ROI'
-                          : 'No ROI stated in policy file';
-                        return (
-                          <div
-                            className="flex items-center justify-between gap-2 rounded-lg bg-black/45 border border-amber-400/25 px-2.5 py-1 text-[10px] backdrop-blur-sm"
-                            title={policyTitle}
-                          >
-                            <span className="text-[9px] uppercase tracking-wide text-white/60 shrink-0">
-                              Policy ROI
-                            </span>
-                            <span
-                              className={`font-semibold truncate tabular-nums ${
-                                hasPolicy ? 'text-amber-200' : 'text-white/40'
-                              }`}
-                            >
-                              {policyText}
-                            </span>
-                          </div>
-                        );
-                      })()}
                     </div>
 
                     <div className="flex items-center justify-between gap-2 pt-1 border-t border-white/15">
@@ -602,13 +563,9 @@ export const PartnerCardCarousel: React.FC<PartnerCardCarouselProps> = ({
                 </div>
                 <div className="grid grid-cols-3 gap-1 text-[10px]">
                   {getDefaultPartitions(partner).map((part) => {
-                    const shortRate = part.rate.replace(/\s*p\.a\.?/i, '').trim();
-                    const tone =
-                      part.rateSource === 'policy'
-                        ? 'text-amber-200'
-                        : part.rateSource === 'avg_rates'
-                        ? 'text-cyan-200'
-                        : 'text-white/45';
+                    const displayRate = part.rateSource === 'avg_rates' ? part.rate : '—';
+                    const shortRate = displayRate.replace(/\s*p\.a\.?/i, '').trim();
+                    const tone = part.rateSource === 'avg_rates' ? 'text-cyan-200' : 'text-white/45';
                     return (
                       <div key={part.key} className="rounded-lg bg-black/40 border border-white/15 px-1.5 py-1">
                         <div className="text-[8.5px] uppercase text-white/55 truncate">{part.label.slice(0, 4)}</div>
@@ -617,23 +574,6 @@ export const PartnerCardCarousel: React.FC<PartnerCardCarouselProps> = ({
                     );
                   })}
                 </div>
-                {(() => {
-                  const hasPolicy = partner.interestRateSource
-                    ? partner.interestRateSource === 'policy'
-                    : hasDocumentedPolicyRate(partner.minInterestRate);
-                  const policyText = hasPolicy && partner.minInterestRate ? partner.minInterestRate : '—';
-                  return (
-                    <div
-                      className="flex items-center justify-between gap-2 rounded-lg bg-black/40 border border-amber-400/25 px-2 py-1 text-[10px]"
-                      title={hasPolicy ? partner.policyRoiDetails || partner.minInterestRate : 'No ROI stated in policy file'}
-                    >
-                      <span className="text-[8.5px] uppercase text-white/60 shrink-0">Policy ROI</span>
-                      <span className={`font-semibold truncate tabular-nums ${hasPolicy ? 'text-amber-200' : 'text-white/40'}`}>
-                        {policyText}
-                      </span>
-                    </div>
-                  );
-                })()}
                 <div className="flex items-center justify-between gap-2 text-[11px] font-medium pt-1 border-t border-white/15">
                   <span className="truncate text-white/90">{partner.loanRange}</span>
                   {(() => {
@@ -642,14 +582,10 @@ export const PartnerCardCarousel: React.FC<PartnerCardCarouselProps> = ({
                       return (
                         <span
                           className={`shrink-0 ${
-                            part.rateSource === 'policy'
-                              ? 'text-amber-200'
-                              : part.rateSource === 'avg_rates'
-                              ? 'text-cyan-200'
-                              : 'text-white/70'
+                            part.rateSource === 'avg_rates' ? 'text-cyan-200' : 'text-white/70'
                           }`}
                         >
-                          {part.rateSource === 'policy' || part.rateSource === 'avg_rates' ? part.rate : '—'}
+                          {part.rateSource === 'avg_rates' ? part.rate : '—'}
                         </span>
                       );
                     }
@@ -659,7 +595,7 @@ export const PartnerCardCarousel: React.FC<PartnerCardCarouselProps> = ({
                           className="shrink-0 text-cyan-200"
                           title={partner.avgInterestRateDetail || partner.avgInterestRate}
                         >
-                          Avg: {partner.avgInterestRate}
+                          {partner.avgInterestRate}
                         </span>
                       );
                     }

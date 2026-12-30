@@ -23,8 +23,10 @@ import {
 import {
   getLiveAvgRateSourceIds,
   getLivePolicySourceIds,
+  RATE_POLICY_MODE,
   rebuildLiveRatesAndSnapshots,
   sameIdSet,
+  stripPolicyInterestRateRow,
 } from '../_shared/avgRates';
 import {
   buildClearSessionCookie,
@@ -337,6 +339,7 @@ interface VerifiedAnalyticsSnapshot {
   policyExtract: string;
   avgRatesExtract: string;
   misExtract: string;
+  ratePolicyMode?: string;
 }
 
 async function loadCamProfileForId(
@@ -371,9 +374,9 @@ function buildSystemPrompt(acfg: AssistantConfig, loanType?: string): string {
   const isProf = !loanType || loanType === 'Professional Loan' || loanType === 'Doctor Loan' || loanType === 'All Loan Types';
   const lines = [
     `You are ${acfg.name || 'F2 Lender Assistant'}, an expert financial and lending policy analyst for F2 Fintech.`,
-    'STRICT ZERO-HALLUCINATION POLICY RULE: Answer strictly using ONLY verified facts from the provided Policy Checker tables (eligibility rules + Policy ROI), the provided Interest Rates table, MIS summary, and parsed CAM/attached files.',
-    'INTEREST RATE RULE: Include interest rates from **both** official Policy workbooks (Policy ROI where stated) **and** the provided `INTEREST RATES` table (using it alongside Policy ROI or as fallback when a policy omits ROI). If neither has a rate for a lender/loan type, write `Not available`. Do NOT repeat noisy labels like "interest_rates.xlsx" or "from interest_rates file only" in the output.',
-    'Do NOT invent, estimate, or alter any interest rate, CIBIL threshold, FOIR limit, loan amount, vintage, degree list, or borrower figure. When a non-rate field is missing, explicitly mark it "Not mentioned in policy".',
+    'STRICT ZERO-HALLUCINATION POLICY RULE: Answer strictly using ONLY verified facts from the provided Policy Checker tables (eligibility rules), the provided Interest Rates table, MIS summary, and parsed CAM/attached files.',
+    'INTEREST RATE RULE: Use ONLY rates from the provided `INTEREST RATES` table for all interest rate / ROI values. If a lender/loan type is not present there, write `Not available`. NEVER mention, quote, or reference ROI/interest rates from policy files, and NEVER write phrases like "(policy not included)", "not mentioned in policy", "no ROI stated in policy", "interest_rates.xlsx", or "from interest_rates file only".',
+    'Do NOT invent, estimate, or alter any interest rate, CIBIL threshold, FOIR limit, loan amount, vintage, degree list, or borrower figure. When a non-rate field is missing, write `—` or `Not specified` concisely without mentioning policy omissions.',
     'MANDATORY EXISTING RUNNING LOANS & BAJAJ MUTUAL RESTRICTION (APPLIES TO ALL LOAN PRODUCTS):',
     '  0. CAM Layout Rule: `LOGGED IN` is NOT an active loan; verify active vs closed tradelines strictly from the right-side `MEMBER NAME` / tradeline section.',
     '  1. Existing Unsecured Loan Restriction: If the applicant has an active unsecured loan with a lender running > 12 months, DO NOT recommend a new unsecured loan from that lender (suggest Top-Up only if eligible). If running <= 12 months or tenure/status is unknown, DO NOT recommend either a new loan or top-up — mark Excluded/Hold and request verification.',
@@ -396,7 +399,7 @@ function buildSystemPrompt(acfg: AssistantConfig, loanType?: string): string {
     '     `| Loan Category | Lender | Status / Fit | Est. Loan Amount | Interest Rate | Key Conditions & Reason |`',
     '     - Include **EVERY lender from the provided Policy Checker tables** ordered strictly **Best Fit → Worst Fit** (Eligible, Conditional, Top-Up Only, Ineligible, and Excluded).',
     '     - Format `Status / Fit` with an explicit percentage score from `0%` to `100%` grounded in the borrower vs policy match: e.g. `Eligible (88%)`, `Eligible (78%)`, `Conditional (62%)`, `Top-Up Only (>12m, 52%)`, `Not Eligible (15%)`, `Excluded (5%)`.',
-    '     - Show `Interest Rate` including official Policy ROI (where stated) and/or the matching rate from the provided Interest Rates table (e.g. `14%–16% (Policy) | 14% p.a.` or the single available rate; `Not available` if neither exists). Do NOT repeat "interest_rates file only" or "interest_rates.xlsx".',
+    '     - Show `Interest Rate` cleanly using ONLY the matching rate from the provided Interest Rates table (e.g. `14% p.a.`, or `Not available` if absent). Do NOT mention policy ROI, "(policy not included)", "interest_rates file only", or "interest_rates.xlsx".',
     '  3. **Information Needed to Proceed** *(only if specific missing docs or clarifications are needed)*.',
     '  For non-eligibility questions (general policy lookup, MIS analytics, partner overview, or interest rate tables), use clean structured Markdown tables and concise bullet points.',
   ];
@@ -753,6 +756,7 @@ async function handleChatAsk(context: PagesContext, cfg: SbConfig): Promise<Resp
         const livePolicyIds = getLivePolicySourceIds(kbIdx);
         if (
           !verifiedSnap ||
+          verifiedSnap.ratePolicyMode !== RATE_POLICY_MODE ||
           !sameIdSet(verifiedSnap.avgRatesSourceIds, liveAvgRateIds) ||
           !sameIdSet(verifiedSnap.policySourceIds, livePolicyIds)
         ) {
@@ -771,6 +775,7 @@ async function handleChatAsk(context: PagesContext, cfg: SbConfig): Promise<Resp
               avgRatesCount: rebuilt.avgRateFiles.length,
               avgRatesSourceIds: rebuilt.avgRatesSourceIds,
               avgRatesExtract: rebuilt.avgRatesExtract,
+              ratePolicyMode: RATE_POLICY_MODE,
             };
           }
         }
@@ -798,10 +803,18 @@ async function handleChatAsk(context: PagesContext, cfg: SbConfig): Promise<Resp
         );
         for (const { s, kb } of loadedExtra) {
           if (!kb?.workbook_digest) continue;
-          const bodyText = scope.mode === 'sheet' && scope.sheet && kb.sheets?.[scope.sheet]?.digest
+          const rawBody = scope.mode === 'sheet' && scope.sheet && kb.sheets?.[scope.sheet]?.digest
             ? kb.sheets[scope.sheet].digest
             : kb.workbook_digest;
           const cat = s.category ?? classifySourceCategory(s.file_name);
+          const bodyText =
+            cat === 'policy' || cat === 'other'
+              ? rawBody
+                  .split('\n')
+                  .map((l) => stripPolicyInterestRateRow(l))
+                  .filter((l): l is string => l !== null)
+                  .join('\n')
+              : rawBody;
           extraDigestParts.push(`\n### SOURCE: ${s.file_name} (${cat})\n${bodyText.slice(0, 24_000)}`);
         }
 
@@ -830,7 +843,7 @@ async function handleChatAsk(context: PagesContext, cfg: SbConfig): Promise<Resp
           }
         }
 
-        const partnersSnap = await sbDownloadJson<{ partners?: Array<{ id: string; loanRange?: string; minInterestRate?: string; avgInterestRate?: string; avgInterestRateDetail?: string; policyRoiDetails?: string; cibilRule?: string; misApps?: number; misDisbursed?: number }> }>(
+        const partnersSnap = await sbDownloadJson<{ partners?: Array<{ id: string; loanRange?: string; avgInterestRate?: string; avgInterestRateDetail?: string; cibilRule?: string; misApps?: number; misDisbursed?: number }> }>(
           cfg,
           cfg.kbBucket,
           PARTNERS_SNAPSHOT_KEY
@@ -838,7 +851,7 @@ async function handleChatAsk(context: PagesContext, cfg: SbConfig): Promise<Resp
         const partnerSummary = (partnersSnap?.partners || [])
           .map(
             (p) =>
-              `- ${p.id}: Range=${p.loanRange || '—'}, PolicyROI=${p.policyRoiDetails || '—'}, AvgInterestRate=${p.avgInterestRateDetail || p.avgInterestRate || 'Not available'}, CIBIL=${p.cibilRule || '—'}, MIS Apps=${p.misApps ?? 0}, Disb=${p.misDisbursed ?? 0}`
+              `- ${p.id}: Range=${p.loanRange || '—'}, InterestRate=${p.avgInterestRateDetail || p.avgInterestRate || 'Not available'}, CIBIL=${p.cibilRule || '—'}, MIS Apps=${p.misApps ?? 0}, Disb=${p.misDisbursed ?? 0}`
           )
           .join('\n');
 
@@ -857,8 +870,8 @@ async function handleChatAsk(context: PagesContext, cfg: SbConfig): Promise<Resp
           explicitLoanType ? `Requested Loan Type: ${explicitLoanType}` : '',
           structuredCamExtract ? `## VERIFIED STRUCTURED CAM EXTRACTION (EXACT VALUES — TRUST FIRST)\n${structuredCamExtract}` : '',
           attachParts.length ? `## ATTACHED FILE CONTENT\n${attachParts.join('\n')}` : '',
-          verifiedSnap?.policyExtract ? `## VERBATIM LENDER POLICY CHECKER TABLES (${verifiedSnap.policyCount} WORKBOOKS — INCLUDING POLICY ROI)\n${verifiedSnap.policyExtract}` : '',
-          verifiedSnap?.avgRatesExtract ? `## AVERAGE BANK INTEREST RATES (INCLUDE ALONGSIDE POLICY ROI / FALLBACK WHEN POLICY OMITS ROI)\n${verifiedSnap.avgRatesExtract}` : '',
+          verifiedSnap?.policyExtract ? `## VERBATIM LENDER POLICY CHECKER TABLES (${verifiedSnap.policyCount} WORKBOOKS)\n${verifiedSnap.policyExtract}` : '',
+          verifiedSnap?.avgRatesExtract ? `## INTEREST RATES\n${verifiedSnap.avgRatesExtract}` : '',
           (needsMis || !explicitLoanType) && verifiedSnap?.misExtract ? `## MONTHLY MIS TRACKER SUMMARY (${verifiedSnap.misCount} FILES)\n${verifiedSnap.misExtract}` : '',
           extraDigestParts.length ? `## ADDITIONAL KNOWLEDGE BASE SOURCES\n${extraDigestParts.join('\n')}` : '',
           partnerSummary ? `## LIVE BANKING PARTNERS SUMMARY\n${partnerSummary}` : '',
@@ -1214,11 +1227,11 @@ async function handleApi(context: PagesContext): Promise<Response> {
   if (path === '/api/partners' && method === 'GET') {
     const [index, snap] = await Promise.all([
       sbDownloadJson<Record<string, UploadRecord>>(cfg, cfg.kbBucket, UPLOADS_INDEX_KEY).then((x) => x || {}).catch(() => ({} as Record<string, UploadRecord>)),
-      sbDownloadJson<Record<string, unknown> & { avgRatesSourceIds?: string[]; policySourceIds?: string[] }>(cfg, cfg.kbBucket, PARTNERS_SNAPSHOT_KEY).catch(() => null),
+      sbDownloadJson<Record<string, unknown> & { avgRatesSourceIds?: string[]; policySourceIds?: string[]; ratePolicyMode?: string }>(cfg, cfg.kbBucket, PARTNERS_SNAPSHOT_KEY).catch(() => null),
     ]);
     const liveRateIds = getLiveAvgRateSourceIds(index);
     const livePolIds = getLivePolicySourceIds(index);
-    if (!snap || !sameIdSet(snap.avgRatesSourceIds, liveRateIds) || !sameIdSet(snap.policySourceIds, livePolIds)) {
+    if (!snap || snap.ratePolicyMode !== RATE_POLICY_MODE || !sameIdSet(snap.avgRatesSourceIds, liveRateIds) || !sameIdSet(snap.policySourceIds, livePolIds)) {
       const rebuilt = await rebuildLiveRatesAndSnapshots(cfg, index).catch(() => null);
       if (rebuilt) return jsonResponse(rebuilt.partnersSnapshot);
     }
@@ -1229,11 +1242,11 @@ async function handleApi(context: PagesContext): Promise<Response> {
   if (path === '/api/interest-rates' && method === 'GET') {
     const [index, snap] = await Promise.all([
       sbDownloadJson<Record<string, UploadRecord>>(cfg, cfg.kbBucket, UPLOADS_INDEX_KEY).then((x) => x || {}).catch(() => ({} as Record<string, UploadRecord>)),
-      sbDownloadJson<Record<string, unknown> & { avgRatesSourceIds?: string[]; policySourceIds?: string[] }>(cfg, cfg.kbBucket, INTEREST_RATES_SNAPSHOT_KEY).catch(() => null),
+      sbDownloadJson<Record<string, unknown> & { avgRatesSourceIds?: string[]; policySourceIds?: string[]; ratePolicyMode?: string }>(cfg, cfg.kbBucket, INTEREST_RATES_SNAPSHOT_KEY).catch(() => null),
     ]);
     const liveRateIds = getLiveAvgRateSourceIds(index);
     const livePolIds = getLivePolicySourceIds(index);
-    if (!snap || !sameIdSet(snap.avgRatesSourceIds, liveRateIds) || !sameIdSet(snap.policySourceIds, livePolIds)) {
+    if (!snap || snap.ratePolicyMode !== RATE_POLICY_MODE || !sameIdSet(snap.avgRatesSourceIds, liveRateIds) || !sameIdSet(snap.policySourceIds, livePolIds)) {
       const rebuilt = await rebuildLiveRatesAndSnapshots(cfg, index).catch(() => null);
       if (rebuilt) return jsonResponse(rebuilt.interestRatesSnapshot);
     }

@@ -11,23 +11,19 @@ interface InterestRatesPageProps {
   onToast: (msg: string, kind?: 'info' | 'success' | 'error') => void;
 }
 
-type RateFilterMode = 'all' | 'policy_only' | 'avg_fallback' | 'professional' | 'personal' | 'business';
+type RateFilterMode = 'all' | 'professional' | 'personal' | 'business';
 
 interface UnifiedRateRow {
   id: string;
   name: string;
   classification: string;
   logoUrl?: string;
-  policyRoiDetails: string;
-  hasPolicyRoi: boolean;
-  policySource: string;
   avgProf: string;
   avgPers: string;
   avgBus: string;
-  avgSource: string;
 }
 
-function cleanAvgCell(raw?: string): string {
+function cleanCell(raw?: string): string {
   if (!raw || raw === '—') return '—';
   return raw;
 }
@@ -43,8 +39,6 @@ export const InterestRatesPage: React.FC<InterestRatesPageProps> = ({
   const [refreshing, setRefreshing] = useState(false);
   const [livePartners, setLivePartners] = useState<BankingPartnerCardData[]>(partners);
   const [extraRows, setExtraRows] = useState<ExtraInterestRateRow[]>([]);
-  const [avgRateFiles, setAvgRateFiles] = useState<string[]>([]);
-  const [policyFilesCount, setPolicyFilesCount] = useState<number>(0);
   const [syncedAt, setSyncedAt] = useState<string>(kbSyncedAt || '');
 
   useEffect(() => {
@@ -56,11 +50,9 @@ export const InterestRatesPage: React.FC<InterestRatesPageProps> = ({
       const res = await api.getInterestRates();
       setLivePartners(mergePartnersWithLiveKb(res.partners));
       setExtraRows(res.extraRows || []);
-      setAvgRateFiles(res.avgRateFiles || []);
-      setPolicyFilesCount(res.policyFilesCount || 0);
       setSyncedAt(res.syncedAt || '');
     } catch {
-      // Keep existing partners props if older backend doesn't yet expose /api/interest-rates
+      // Keep existing partners props if unavailable
     }
   };
 
@@ -86,34 +78,21 @@ export const InterestRatesPage: React.FC<InterestRatesPageProps> = ({
 
   const rows: UnifiedRateRow[] = useMemo(() => {
     const partnerRows: UnifiedRateRow[] = livePartners.map((p) => {
-      const hasPolicyRoi = p.interestRateSource === 'policy';
-      const policyDetail =
-        hasPolicyRoi && p.policyRoiDetails && !/not mentioned in policy/i.test(p.policyRoiDetails)
-          ? p.policyRoiDetails
-          : hasPolicyRoi && p.minInterestRate
-          ? p.minInterestRate
-          : 'Not mentioned in policy';
-
       const parts = p.loanPartitions || [];
       const profPart = parts.find((x) => x.key === 'professional');
       const persPart = parts.find((x) => x.key === 'personal');
       const busPart = parts.find((x) => x.key === 'business');
 
-      // Always pull Avg Rate column values strictly from avg_rates (or avgRatesByLoanType via partner's avg_rates partition)
-      const avgProf = profPart?.rateSource === 'avg_rates' ? profPart.rate : '—';
-      const avgPers = persPart?.rateSource === 'avg_rates' ? persPart.rate : '—';
-      const avgBus = busPart?.rateSource === 'avg_rates' ? busPart.rate : '—';
+      let resolvedAvgProf = profPart?.rateSource === 'avg_rates' ? profPart.rate : '—';
+      let resolvedAvgPers = persPart?.rateSource === 'avg_rates' ? persPart.rate : '—';
+      let resolvedAvgBus = busPart?.rateSource === 'avg_rates' ? busPart.rate : '—';
 
-      // Wait: if a partner has a Policy rate on Professional (so profPart.rateSource === 'policy'), extract avg Prof from avgInterestRateDetail if present
-      let resolvedAvgProf = avgProf;
-      let resolvedAvgPers = avgPers;
-      let resolvedAvgBus = avgBus;
       if (p.avgInterestRateDetail) {
-        const segments = p.avgInterestRateDetail.split('·').map((s) => s.trim());
+        const segments = p.avgInterestRateDetail.split(/[·,]/).map((s) => s.trim());
         for (const seg of segments) {
-          const mProf = seg.match(/^Professional[^:]*:\s*(.+)$/i);
-          const mPers = seg.match(/^Personal[^:]*:\s*(.+)$/i);
-          const mBus = seg.match(/^Business[^:]*:\s*(.+)$/i);
+          const mProf = seg.match(/^(?:Professional|Prof)[^:]*:\s*(.+)$/i);
+          const mPers = seg.match(/^(?:Personal|Pers)[^:]*:\s*(.+)$/i);
+          const mBus = seg.match(/^(?:Business|Bus)[^:]*:\s*(.+)$/i);
           if (mProf && resolvedAvgProf === '—') resolvedAvgProf = mProf[1].trim();
           if (mPers && resolvedAvgPers === '—') resolvedAvgPers = mPers[1].trim();
           if (mBus && resolvedAvgBus === '—') resolvedAvgBus = mBus[1].trim();
@@ -125,13 +104,9 @@ export const InterestRatesPage: React.FC<InterestRatesPageProps> = ({
         name: p.name,
         classification: p.classification,
         logoUrl: p.logoUrl,
-        policyRoiDetails: policyDetail,
-        hasPolicyRoi,
-        policySource: p.policySource,
-        avgProf: cleanAvgCell(resolvedAvgProf),
-        avgPers: cleanAvgCell(resolvedAvgPers),
-        avgBus: cleanAvgCell(resolvedAvgBus),
-        avgSource: p.avgInterestRateSource || avgRateFiles[0] || 'interest_rates.xlsx',
+        avgProf: cleanCell(resolvedAvgProf),
+        avgPers: cleanCell(resolvedAvgPers),
+        avgBus: cleanCell(resolvedAvgBus),
       };
     });
 
@@ -139,24 +114,18 @@ export const InterestRatesPage: React.FC<InterestRatesPageProps> = ({
       id: e.id,
       name: e.name,
       classification: e.classification,
-      policyRoiDetails: e.policyRoiDetails,
-      hasPolicyRoi: false,
-      policySource: e.policySource,
-      avgProf: cleanAvgCell(e.avgProf),
-      avgPers: cleanAvgCell(e.avgPers),
-      avgBus: cleanAvgCell(e.avgBus),
-      avgSource: e.avgSource,
+      avgProf: cleanCell(e.avgProf),
+      avgPers: cleanCell(e.avgPers),
+      avgBus: cleanCell(e.avgBus),
     }));
 
     return [...partnerRows, ...extra].sort((a, b) => a.name.localeCompare(b.name));
-  }, [livePartners, extraRows, avgRateFiles]);
+  }, [livePartners, extraRows]);
 
   const filteredRows = useMemo(() => {
     const q = search.trim().toLowerCase();
     return rows.filter((r) => {
-      if (filterMode === 'policy_only' && !r.hasPolicyRoi) return false;
-      if (filterMode === 'avg_fallback' && r.hasPolicyRoi) return false;
-      if (filterMode === 'professional' && r.avgProf === '—' && !r.hasPolicyRoi) return false;
+      if (filterMode === 'professional' && r.avgProf === '—') return false;
       if (filterMode === 'personal' && r.avgPers === '—') return false;
       if (filterMode === 'business' && r.avgBus === '—') return false;
 
@@ -164,7 +133,6 @@ export const InterestRatesPage: React.FC<InterestRatesPageProps> = ({
       return (
         r.name.toLowerCase().includes(q) ||
         r.classification.toLowerCase().includes(q) ||
-        r.policyRoiDetails.toLowerCase().includes(q) ||
         r.avgProf.toLowerCase().includes(q) ||
         r.avgPers.toLowerCase().includes(q) ||
         r.avgBus.toLowerCase().includes(q)
@@ -173,12 +141,10 @@ export const InterestRatesPage: React.FC<InterestRatesPageProps> = ({
   }, [rows, filterMode, search]);
 
   const stats = useMemo(() => {
-    const policyStated = rows.filter((r) => r.hasPolicyRoi).length;
-    const avgCovered = rows.filter((r) => r.avgProf !== '—' || r.avgPers !== '—' || r.avgBus !== '—').length;
-    const profCount = rows.filter((r) => r.avgProf !== '—' || r.hasPolicyRoi).length;
+    const profCount = rows.filter((r) => r.avgProf !== '—').length;
     const persCount = rows.filter((r) => r.avgPers !== '—').length;
     const busCount = rows.filter((r) => r.avgBus !== '—').length;
-    return { total: rows.length, policyStated, avgCovered, profCount, persCount, busCount };
+    return { total: rows.length, profCount, persCount, busCount };
   }, [rows]);
 
   const handleExportCsv = () => {
@@ -186,41 +152,25 @@ export const InterestRatesPage: React.FC<InterestRatesPageProps> = ({
     const header = [
       'Bank / NBFC',
       'Classification',
-      'Official Policy ROI (Primary)',
-      'Policy Source',
-      'Avg Rate - Professional',
-      'Avg Rate - Personal',
-      'Avg Rate - Business',
-      'Avg Rate Source',
+      'Professional',
+      'Personal',
+      'Business',
     ];
     const lines = [
       header.map(esc).join(','),
       ...filteredRows.map((r) =>
-        [
-          r.name,
-          r.classification,
-          r.policyRoiDetails,
-          r.policySource,
-          r.avgProf,
-          r.avgPers,
-          r.avgBus,
-          r.avgSource,
-        ]
-          .map(esc)
-          .join(',')
+        [r.name, r.classification, r.avgProf, r.avgPers, r.avgBus].map(esc).join(',')
       ),
     ];
     const blob = new Blob([lines.join('\n')], { type: 'text/csv;charset=utf-8;' });
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = 'f2-consolidated-interest-rates.csv';
+    a.download = 'f2-interest-rates.csv';
     a.click();
     URL.revokeObjectURL(url);
-    onToast('Downloaded consolidated interest rates CSV.', 'success');
+    onToast('Downloaded interest rates CSV.', 'success');
   };
-
-  const avgFileLabel = avgRateFiles.length > 0 ? avgRateFiles.join(', ') : 'interest_rates.xlsx';
 
   return (
     <div className="space-y-5">
@@ -229,8 +179,9 @@ export const InterestRatesPage: React.FC<InterestRatesPageProps> = ({
         <div>
           <h1 className="text-xl sm:text-2xl font-bold text-white">Interest Rates</h1>
           <p className="text-sm text-zinc-400 mt-0.5">
-            Consolidated comparison of <strong className="text-amber-200 font-semibold">Official Policy ROI (Primary)</strong> vs.{' '}
-            <strong className="text-cyan-200 font-semibold">Average Bank Interest Rates</strong> from your Knowledge Base.
+            Bank and NBFC interest rates across <strong className="text-cyan-200 font-semibold">Professional</strong>,{' '}
+            <strong className="text-cyan-200 font-semibold">Personal</strong>, and{' '}
+            <strong className="text-cyan-200 font-semibold">Business</strong> loans.
           </p>
         </div>
 
@@ -260,41 +211,34 @@ export const InterestRatesPage: React.FC<InterestRatesPageProps> = ({
         <div className="rounded-2xl border border-white/[0.09] bg-white/[0.04] backdrop-blur-md px-4 py-3.5">
           <div className="text-xs font-medium text-zinc-400">Banks &amp; NBFCs</div>
           <div className="text-2xl font-bold text-white tabular-nums mt-1">{stats.total}</div>
-          <div className="text-xs text-zinc-500 mt-0.5">tracked lenders</div>
-        </div>
-        <div className="rounded-2xl border border-amber-400/20 bg-amber-500/[0.06] backdrop-blur-md px-4 py-3.5">
-          <div className="text-xs font-medium text-amber-200/80">Official Policy ROI</div>
-          <div className="text-2xl font-bold text-amber-200 tabular-nums mt-1">{stats.policyStated}</div>
-          <div className="text-xs text-zinc-400 mt-0.5">primary policy rates stated</div>
+          <div className="text-xs text-zinc-500 mt-0.5">
+            {syncedAt ? `Synced ${syncedAt.split(' ')[1] || syncedAt}` : 'tracked lenders'}
+          </div>
         </div>
         <div className="rounded-2xl border border-cyan-400/20 bg-cyan-500/[0.06] backdrop-blur-md px-4 py-3.5">
-          <div className="text-xs font-medium text-cyan-200/80">Avg Rate Sheet Coverage</div>
-          <div className="text-2xl font-bold text-cyan-200 tabular-nums mt-1">{stats.avgCovered}</div>
-          <div className="text-xs text-zinc-400 mt-0.5">
-            Prof {stats.profCount} · Pers {stats.persCount} · Bus {stats.busCount}
-          </div>
+          <div className="text-xs font-medium text-cyan-200/80">Professional Loan</div>
+          <div className="text-2xl font-bold text-cyan-200 tabular-nums mt-1">{stats.profCount}</div>
+          <div className="text-xs text-zinc-400 mt-0.5">lenders with rates</div>
         </div>
-        <div className="rounded-2xl border border-white/[0.09] bg-white/[0.04] backdrop-blur-md px-4 py-3.5">
-          <div className="text-xs font-medium text-zinc-400">Rate Sources</div>
-          <div className="text-sm font-semibold text-white truncate mt-1.5" title={avgFileLabel}>
-            {avgRateFiles.length > 0 ? avgFileLabel : 'Upload in KB'}
-          </div>
-          <div className="text-xs text-zinc-500 mt-0.5 truncate">
-            {policyFilesCount > 0 ? `${policyFilesCount} policy files` : 'Policy + Avg Rates'}
-            {syncedAt ? ` · ${syncedAt.split(' ')[1] || syncedAt}` : ''}
-          </div>
+        <div className="rounded-2xl border border-cyan-400/20 bg-cyan-500/[0.06] backdrop-blur-md px-4 py-3.5">
+          <div className="text-xs font-medium text-cyan-200/80">Personal Loan</div>
+          <div className="text-2xl font-bold text-cyan-200 tabular-nums mt-1">{stats.persCount}</div>
+          <div className="text-xs text-zinc-400 mt-0.5">lenders with rates</div>
+        </div>
+        <div className="rounded-2xl border border-cyan-400/20 bg-cyan-500/[0.06] backdrop-blur-md px-4 py-3.5">
+          <div className="text-xs font-medium text-cyan-200/80">Business Loan</div>
+          <div className="text-2xl font-bold text-cyan-200 tabular-nums mt-1">{stats.busCount}</div>
+          <div className="text-xs text-zinc-400 mt-0.5">lenders with rates</div>
         </div>
       </div>
 
-      {/* Consolidated Table Card */}
+      {/* Table Card */}
       <div className="rounded-2xl border border-white/[0.1] bg-white/[0.04] backdrop-blur-xl p-4 sm:p-6 space-y-4 shadow-[0_14px_40px_rgba(0,0,0,0.35)]">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
-            <h2 className="text-base sm:text-lg font-bold text-white">
-              Official Policy vs. Average Bank Interest Rates — Consolidated Table
-            </h2>
+            <h2 className="text-base sm:text-lg font-bold text-white">Interest Rates</h2>
             <p className="text-xs text-zinc-400 mt-0.5">
-              Policy workbooks take priority wherever ROI is stated. Columns on the right show Knowledge Base average rates across Professional, Personal, and Business loans.
+              Rates updated automatically from the latest Knowledge Base interest-rate sheet.
             </p>
           </div>
         </div>
@@ -305,8 +249,6 @@ export const InterestRatesPage: React.FC<InterestRatesPageProps> = ({
             {(
               [
                 { id: 'all', label: `All Banks (${rows.length})` },
-                { id: 'policy_only', label: `Policy ROI (${stats.policyStated})` },
-                { id: 'avg_fallback', label: `Avg Fallback (${rows.length - stats.policyStated})` },
                 { id: 'professional', label: 'Professional' },
                 { id: 'personal', label: 'Personal' },
                 { id: 'business', label: 'Business' },
@@ -342,139 +284,78 @@ export const InterestRatesPage: React.FC<InterestRatesPageProps> = ({
           </div>
         </div>
 
-        {/* Main Consolidated Table */}
+        {/* Main Table */}
         <div className="overflow-x-auto rounded-xl border border-white/[0.09]">
           <table className="min-w-full border-collapse text-left text-sm">
             <thead className="bg-white/[0.05] border-b border-white/[0.09] text-xs text-zinc-200">
               <tr>
-                <th className="px-4 py-3 font-semibold align-top min-w-[200px]">Bank / NBFC</th>
-                <th className="px-4 py-3 font-semibold align-top min-w-[260px]">
-                  <div>Official Policy ROI (Primary)</div>
-                  <div className="text-[11px] font-normal italic text-amber-200/80">
-                    (from lender policy workbook)
-                  </div>
-                </th>
-                <th className="px-4 py-3 font-semibold align-top min-w-[145px]">
-                  <div>Avg Rate — Professional</div>
-                  <div className="text-[11px] font-normal italic text-cyan-200/80">
-                    (from {avgFileLabel})
-                  </div>
-                </th>
-                <th className="px-4 py-3 font-semibold align-top min-w-[140px]">
-                  <div>Avg Rate — Personal</div>
-                  <div className="text-[11px] font-normal italic text-cyan-200/80">
-                    (from {avgFileLabel})
-                  </div>
-                </th>
-                <th className="px-4 py-3 font-semibold align-top min-w-[140px]">
-                  <div>Avg Rate — Business</div>
-                  <div className="text-[11px] font-normal italic text-cyan-200/80">
-                    (from {avgFileLabel})
-                  </div>
-                </th>
+                <th className="px-4 py-3 font-semibold min-w-[220px]">Bank / NBFC</th>
+                <th className="px-4 py-3 font-semibold min-w-[145px]">Professional</th>
+                <th className="px-4 py-3 font-semibold min-w-[145px]">Personal</th>
+                <th className="px-4 py-3 font-semibold min-w-[145px]">Business</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-white/[0.07] bg-black/25">
               {filteredRows.length === 0 ? (
                 <tr>
-                  <td colSpan={5} className="px-4 py-8 text-center text-xs text-zinc-400">
+                  <td colSpan={4} className="px-4 py-8 text-center text-xs text-zinc-400">
                     No matching banks found for your filter.
                   </td>
                 </tr>
               ) : (
-                filteredRows.map((row) => {
-                  const detailLines = row.policyRoiDetails
-                    .split(/\r?\n/)
-                    .map((l) => l.trim())
-                    .filter(Boolean);
-                  return (
-                    <tr key={row.id} className="hover:bg-white/[0.04] align-top transition-colors">
-                      <td className="px-4 py-3.5">
-                        <div className="flex items-start gap-2.5">
-                          {row.logoUrl ? (
-                            <div className="w-11 h-7 rounded-md bg-white/95 border border-white/25 px-1 py-0.5 flex items-center justify-center shrink-0 mt-0.5 shadow-sm">
-                              <img
-                                src={row.logoUrl}
-                                alt={row.name}
-                                className="w-full h-full object-contain object-center"
-                                loading="lazy"
-                              />
-                            </div>
-                          ) : (
-                            <div className="w-11 h-7 rounded-md bg-white/[0.08] border border-white/15 flex items-center justify-center shrink-0 mt-0.5">
-                              <FileSpreadsheet className="w-3.5 h-3.5 text-zinc-300" />
-                            </div>
-                          )}
-                          <div className="min-w-0">
-                            <div className="font-semibold text-white leading-snug">{row.name}</div>
-                            <div className="text-[11px] text-zinc-400 mt-0.5">{row.classification}</div>
-                            <div
-                              className="text-[10px] font-mono text-zinc-500 truncate max-w-[185px] mt-0.5"
-                              title={row.policySource}
-                            >
-                              {row.policySource}
-                            </div>
+                filteredRows.map((row) => (
+                  <tr key={row.id} className="hover:bg-white/[0.04] align-middle transition-colors">
+                    <td className="px-4 py-3.5">
+                      <div className="flex items-center gap-2.5">
+                        {row.logoUrl ? (
+                          <div className="w-11 h-7 rounded-md bg-white/95 border border-white/25 px-1 py-0.5 flex items-center justify-center shrink-0 shadow-sm">
+                            <img
+                              src={row.logoUrl}
+                              alt={row.name}
+                              className="w-full h-full object-contain object-center"
+                              loading="lazy"
+                            />
                           </div>
+                        ) : (
+                          <div className="w-11 h-7 rounded-md bg-white/[0.08] border border-white/15 flex items-center justify-center shrink-0">
+                            <FileSpreadsheet className="w-3.5 h-3.5 text-zinc-300" />
+                          </div>
+                        )}
+                        <div className="min-w-0">
+                          <div className="font-semibold text-white leading-snug">{row.name}</div>
+                          <div className="text-[11px] text-zinc-400">{row.classification}</div>
                         </div>
-                      </td>
+                      </div>
+                    </td>
 
-                      <td className="px-4 py-3.5">
-                        {row.hasPolicyRoi ? (
-                          <div className="space-y-1 text-xs leading-relaxed">
-                            {detailLines.map((line, i) => (
-                              <div
-                                key={i}
-                                className={
-                                  i === 0 && detailLines.length > 1 && line.endsWith(':')
-                                    ? 'font-semibold text-amber-200'
-                                    : line.startsWith('•') || line.startsWith('-')
-                                    ? 'text-zinc-100 pl-1'
-                                    : 'font-medium text-amber-200'
-                                }
-                              >
-                                {line}
-                              </div>
-                            ))}
-                          </div>
-                        ) : (
-                          <span className="text-xs text-zinc-500 italic">Not mentioned in policy</span>
-                        )}
-                      </td>
+                    <td className="px-4 py-3.5 tabular-nums text-xs">
+                      {row.avgProf !== '—' ? (
+                        <span className="font-semibold text-cyan-200">{row.avgProf}</span>
+                      ) : (
+                        <span className="text-zinc-500">—</span>
+                      )}
+                    </td>
 
-                      <td className="px-4 py-3.5 tabular-nums text-xs">
-                        {row.avgProf !== '—' ? (
-                          <span className="font-semibold text-cyan-200">{row.avgProf}</span>
-                        ) : (
-                          <span className="text-zinc-500">— (missing)</span>
-                        )}
-                      </td>
+                    <td className="px-4 py-3.5 tabular-nums text-xs">
+                      {row.avgPers !== '—' ? (
+                        <span className="font-semibold text-cyan-200">{row.avgPers}</span>
+                      ) : (
+                        <span className="text-zinc-500">—</span>
+                      )}
+                    </td>
 
-                      <td className="px-4 py-3.5 tabular-nums text-xs">
-                        {row.avgPers !== '—' ? (
-                          <span className="font-semibold text-cyan-200">{row.avgPers}</span>
-                        ) : (
-                          <span className="text-zinc-500">— (missing)</span>
-                        )}
-                      </td>
-
-                      <td className="px-4 py-3.5 tabular-nums text-xs">
-                        {row.avgBus !== '—' ? (
-                          <span className="font-semibold text-cyan-200">{row.avgBus}</span>
-                        ) : (
-                          <span className="text-zinc-500">— (missing)</span>
-                        )}
-                      </td>
-                    </tr>
-                  );
-                })
+                    <td className="px-4 py-3.5 tabular-nums text-xs">
+                      {row.avgBus !== '—' ? (
+                        <span className="font-semibold text-cyan-200">{row.avgBus}</span>
+                      ) : (
+                        <span className="text-zinc-500">—</span>
+                      )}
+                    </td>
+                  </tr>
+                ))
               )}
             </tbody>
           </table>
-        </div>
-
-        <div className="rounded-xl border border-white/[0.07] bg-black/25 px-3.5 py-2.5 text-xs text-zinc-400">
-          <strong className="text-zinc-200">Note:</strong> Official Policy ROI comes from each lender&apos;s uploaded policy workbook and is always treated as primary. Columns labeled{' '}
-          <span className="text-cyan-200">Avg Rate</span> come from the uploaded Knowledge Base interest-rate file (<span className="font-mono text-zinc-300">{avgFileLabel}</span>) as secondary reference where policy ROI is omitted or for loan types without a separate policy workbook yet.
         </div>
       </div>
     </div>

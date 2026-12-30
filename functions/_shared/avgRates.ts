@@ -282,6 +282,38 @@ export function isPolicyUploadEntry(rec: UploadRecord): boolean {
   return classifySourceCategory(rec.name) === 'policy' && !isRateUploadEntry(rec);
 }
 
+export const RATE_POLICY_MODE = 'exclude_policy_roi';
+
+export function stripPolicyInterestRateRow(line: string): string | null {
+  const trimmed = line.trim();
+  if (!trimmed) return null;
+  const eqIdx = trimmed.indexOf('=');
+  if (eqIdx > 0) {
+    const label = trimmed.slice(0, eqIdx);
+    const val = trimmed.slice(eqIdx + 1);
+    if (
+      /\b(rate\s*of\s*interest|interest\s*rate|min\s*roi|max\s*roi|roi|rai|irr|pricing\s*[–-]\s*roi|rates\s*[–-]|comparison\s*[–-]\s*roi)\b/i.test(label) &&
+      !/\bpf\b|processing\s*fee|tenure|vintage|cibil|foir/i.test(label)
+    ) {
+      return null;
+    }
+    if (/\b(roi|rate\s*of\s*interest|interest\s*rate|irr)\b/i.test(label) || /\b(roi|rate\s*of\s*interest|interest\s*rate)\b/i.test(val)) {
+      const cleanedVal = val
+        .replace(/;?\s*(?:min|max)?\s*(?:rate\s*of\s*interest|interest\s*rate|roi|irr)\s*[:+\-]?\s*[^;|]+/gi, '')
+        .replace(/^\s*[;|,–-]+\s*|\s*[;|,–-]+\s*$/g, '')
+        .trim();
+      const cleanedLabel = label
+        .replace(/\s*\/\s*roi\b|\broi\s*\/\s*/gi, '')
+        .replace(/\s*[–-]\s*roi\b/gi, '')
+        .trim();
+      return cleanedVal ? `${cleanedLabel} = ${cleanedVal}` : null;
+    }
+  } else if (/\b(rate\s*of\s*interest|interest\s*rate|\broi\b|\birr\b)\b/i.test(trimmed)) {
+    return null;
+  }
+  return line;
+}
+
 function buildPolicyExtractFromRows(fileName: string, sheets: Array<{ name: string; rows: unknown[][] }>): string {
   const sheetLines: string[] = [];
   for (const sh of sheets) {
@@ -303,47 +335,21 @@ function buildPolicyExtractFromRows(fileName: string, sheets: Array<{ name: stri
       ) {
         continue;
       }
-      lines.push(cells.length >= 2 ? `Row ${i + 1}: ${cells[0]} = ${cells.slice(1).join(' | ')}` : `Row ${i + 1}: ${cells[0]}`);
+      const rawLine = cells.length >= 2 ? `Row ${i + 1}: ${cells[0]} = ${cells.slice(1).join(' | ')}` : `Row ${i + 1}: ${cells[0]}`;
+      const cleaned = stripPolicyInterestRateRow(rawLine);
+      if (cleaned) lines.push(cleaned);
     }
     if (lines.length > 0) sheetLines.push(`Sheet \`${sh.name}\`:\n${lines.join('\n')}`);
   }
   return sheetLines.length > 0 ? `#### [POLICY CHECKER] ${fileName}\n${sheetLines.join('\n')}` : '';
 }
 
-function extractPolicyRoiLinesFromSheets(sheets: Array<{ name: string; rows: unknown[][] }>): string[] {
-  const hits: string[] = [];
-  for (const sh of sheets) {
-    for (let i = 0; i < sh.rows.length; i++) {
-      const row = sh.rows[i] || [];
-      const rightVal = norm(row[4]);
-      const col1 = norm(row[1]);
-      if (/^(PASS|FAIL|REVIEW|ELIGIBLE|INELIGIBLE)$/i.test(rightVal) || /^(PASS|FAIL|REVIEW)$/i.test(col1)) continue;
-      const cells = row.map((c) => norm(c)).filter(Boolean);
-      if (cells.length < 2) continue;
-      const label = cells[0];
-      const subLabel = label.split(/[–—-]/).slice(-1)[0]?.trim() || label;
-      const value = cells.slice(1).join(', ');
-      if (
-        /\b(tenure|fee|fees|charge|charges|amc|insurance|foir|net profit|obligation|minimum income|gross receipts?|abb|turnaround)\b/i.test(subLabel) &&
-        !/rate\s*\/\s*tat/i.test(label)
-      ) {
-        continue;
-      }
-      if (/(?:\broi\b|\binterest\s*rate\b|\brates?\b|\bpricing\b)/i.test(label) && (/\d/.test(value) || /p\.?\s*a\.?|%/i.test(value))) {
-        const cleanVal = value.replace(/\s*\[Remarks:[^\]]*\]/gi, '').replace(/\|/g, ', ').trim();
-        hits.push(`${label.replace(/\|/g, '/')}: ${cleanVal}`);
-      }
-    }
-  }
-  return Array.from(new Set(hits));
-}
-
 export function buildAvgRatesExtractMarkdown(rows: ParsedRateRow[], matrixSummaryLines: string[]): string {
   if (!rows.length) return '';
   const sorted = [...rows].sort((a, b) => a.canonicalBank.localeCompare(b.canonicalBank));
   const lines: string[] = [
-    '## AVERAGE BANK INTEREST RATES (Include Alongside Policy Rates / Fallback When Policy Omits ROI)',
-    'RULE: Include interest rates from official Policy workbooks AND from this table. Show Policy ROI as primary where stated, and include/fallback to matching rates here. Keep output clean under "Interest Rate" without citing internal file names like "interest_rates.xlsx" or "interest_rates file only".',
+    '## INTEREST RATES',
+    'RULE: Use ONLY these rates for the "Interest Rate" column and rate answers. If a lender/loan type is absent here, write "Not available". NEVER mention policy ROI, "(policy not included)", "not mentioned in policy", "interest_rates.xlsx", or "interest_rates file only".',
     '',
     '| Bank / Lender | Loan Type | Interest Rate |',
     '|---|---|---|',
@@ -455,7 +461,6 @@ export async function rebuildLiveRatesAndSnapshots(
     .sort((a, b) => a[1].name.localeCompare(b[1].name));
   const policySourceIds = policyEntries.map(([sid]) => sid);
   const policySections: string[] = [];
-  const policyRoiByPartner = new Map<string, string[]>();
   const policyFilesByPartner = new Map<string, string[]>();
 
   await Promise.all(
@@ -479,21 +484,21 @@ export async function rebuildLiveRatesAndSnapshots(
           }));
           const sec = buildPolicyExtractFromRows(rec.name, sheets);
           if (sec) policySections.push(sec);
-          if (def) {
-            const roiLines = extractPolicyRoiLinesFromSheets(sheets);
-            if (roiLines.length > 0) {
-              const cur = policyRoiByPartner.get(def.id) || [];
-              for (const l of roiLines) if (!cur.includes(l)) cur.push(l);
-              policyRoiByPartner.set(def.id, cur);
-            }
-          }
         } catch {
           // ignore unreadable policy file
         }
       } else {
         const txt = new TextDecoder().decode(bytes).trim();
         if (txt) {
-          policySections.push(`#### [POLICY CHECKER] ${rec.name}\n${txt.slice(0, 20_000)}`);
+          const cleaned = txt
+            .split('\n')
+            .map((l) => stripPolicyInterestRateRow(l))
+            .filter((l): l is string => l !== null)
+            .join('\n')
+            .trim();
+          if (cleaned) {
+            policySections.push(`#### [POLICY CHECKER] ${rec.name}\n${cleaned.slice(0, 20_000)}`);
+          }
         }
       }
     })
@@ -502,7 +507,7 @@ export async function rebuildLiveRatesAndSnapshots(
   policySections.sort();
   const policyExtract =
     policySections.length > 0
-      ? `### VERIFIED POLICY & PRODUCT CHECKER RULES (${policyEntries.length} workbooks, including Policy ROI)\n${policySections.join('\n\n')}`
+      ? `### VERIFIED POLICY & PRODUCT CHECKER RULES (${policyEntries.length} workbooks)\n${policySections.join('\n\n')}`
       : '';
 
   // Group parsed rates by partnerId
@@ -570,16 +575,7 @@ export async function rebuildLiveRatesAndSnapshots(
     const detail = rate?.detailParts.join(', ') || '';
     const displayAvgMin = rate?.minNum !== null && rate?.minNum !== undefined ? `${rate.minNum}% p.a.` : '';
 
-    const policyRoiList = policyRoiByPartner.get(p.id) || [];
-    const policyRoiText = policyRoiList.join(' ; ');
     const matchedFiles = policyFilesByPartner.get(p.id) || [];
-
-    // Extract first numeric rate from policy ROI when available
-    let policyRateDisplay = '';
-    if (policyRoiList.length > 0) {
-      const pctMatch = policyRoiList.join(' ').match(/\d+(?:\.\d+)?\s*%?(?:\s*[–—-]\s*\d+(?:\.\d+)?\s*%)?/);
-      policyRateDisplay = pctMatch ? `${pctMatch[0].replace(/\s*%\s*$/, '')}%` : policyRoiList[0].slice(0, 24);
-    }
 
     const partitions: PartnerLoanPartition[] = (
       [
@@ -593,29 +589,21 @@ export async function rebuildLiveRatesAndSnapshots(
       if (r) {
         return { key, label, available: true, rate: r, rateSource: 'avg_rates', hasPolicy };
       }
-      if (hasPolicy && policyRateDisplay) {
-        return { key, label, available: true, rate: policyRateDisplay, rateSource: 'policy', hasPolicy: true };
-      }
       return { key, label, available: hasPolicy, rate: '—', rateSource: 'none', hasPolicy };
     });
 
-    const hasPolicyRate = policyRoiList.length > 0;
-    const interestRateSource: LivePartnerKbStats['interestRateSource'] = hasPolicyRate
-      ? 'policy'
-      : displayAvgMin
-      ? 'avg_rates'
-      : 'none';
+    const interestRateSource: LivePartnerKbStats['interestRateSource'] = displayAvgMin ? 'avg_rates' : 'none';
 
     return {
       ...p,
       matchedPolicyFiles: matchedFiles,
       hasKbEvidence: p.misApps > 0 || p.camAppearances > 0 || matchedFiles.length > 0 || Boolean(rate),
-      minInterestRate: hasPolicyRate ? policyRateDisplay : displayAvgMin || '—',
+      minInterestRate: displayAvgMin || '—',
       avgInterestRate: displayAvgMin || undefined,
       avgInterestRateDetail: detail || undefined,
       avgInterestRateSource: rate ? Array.from(rate.sources).join(', ') : undefined,
       avgRatesByLoanType: byType,
-      policyRoiDetails: policyRoiText || '',
+      policyRoiDetails: '',
       interestRateSource,
       loanPartitions: partitions,
     };
@@ -645,6 +633,7 @@ export async function rebuildLiveRatesAndSnapshots(
     sourcesCount,
     avgRatesSourceIds,
     policySourceIds,
+    ratePolicyMode: RATE_POLICY_MODE,
     syncedAt,
   };
 
@@ -655,6 +644,7 @@ export async function rebuildLiveRatesAndSnapshots(
     avgRatesSourceIds,
     policySourceIds,
     policyFilesCount,
+    ratePolicyMode: RATE_POLICY_MODE,
     syncedAt,
   };
 
@@ -667,6 +657,7 @@ export async function rebuildLiveRatesAndSnapshots(
     avgRatesCount: avgRateFiles.length,
     avgRatesSourceIds,
     avgRatesExtract,
+    ratePolicyMode: RATE_POLICY_MODE,
   };
 
   await Promise.all([

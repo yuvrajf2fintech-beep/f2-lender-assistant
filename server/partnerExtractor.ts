@@ -173,8 +173,8 @@ function parseProfileJson(raw: string): ExtractedPartnerProfile | null {
     return {
       tagline: pick('tagline', 'Lender policy document'),
       loanRange: pick('loanRange', 'Not specified'),
-      minInterestRate: pick('minInterestRate', 'Not in policy'),
-      policyRoiDetails: pick('policyRoiDetails', 'Not mentioned in policy'),
+      minInterestRate: '—',
+      policyRoiDetails: '',
       cibilRule: pick('cibilRule', 'See policy norms'),
     };
   } catch {
@@ -200,14 +200,12 @@ Notice every lender policy uses a different spreadsheet or document format—sca
 STRICT ANTI-HALLUCINATION RULE:
 Extract ONLY verified facts explicitly present in the provided policy document(s). Never guess, extrapolate, or use outside banking memory.
 
-Extract 5 concise, plain-English fields strictly from the provided policy document(s):
+Extract 3 concise, plain-English fields strictly from the provided policy document(s):
 1. "tagline": Use the exact Document Header title "${headerTitle}" (clean Title Case, no invented phrasing or extra words).
 2. "loanRange": Keep VERY SHORT (<= 24 chars so it never gets cut off!) showing the ticket/loan limit from the policy (e.g. "₹50K – ₹80L", "₹1L – ₹30L", "₹14L – ₹35L", "Up to ₹1 Cr (ABB)", "Up to ₹2 Cr (CGTMSE)", or "Case-based" if no amount appears).
-3. "minInterestRate": Look for ANY normal/standard interest rate or minimum ROI explicitly stated anywhere in the policy (such as "Rate", "ROI", "Interest Rate", "Min ROI", "Fixed Rate", "Rates – ..."). Use the lowest/starting interest rate if slabs exist (e.g. "8.5% p.a.", "9.99% p.a.", "13% p.a.", "From 14% p.a.", "14.5% p.a."). If a rate row omits '%' (e.g. "Rates – More than ₹50 Lakhs: 14"), format as "14% p.a.". ONLY return "Not in policy" if ZERO interest rates exist anywhere in the policy (never confuse FOIR % or processing fee % with interest rate!).
-4. "policyRoiDetails": Clear multi-slab or segment-wise summary of EVERY official Policy ROI / pricing rule stated in the policy workbook (use "\\n" between lines, e.g. "Slab-based:\\n• < ₹20 L → 20% (Term Loan)\\n• ≤ ₹30 L → 18%\\n• > ₹30 L → 16%–18%\\n• > ₹50 L → 14%" or "Segment-specific:\\n• General Degree → 9.99%\\n• BDS → 12%\\n• CA Degree → 12%\\n• CS/CMA/CA → 15%" or "Range: 8.5% – 17.5% (Standard)\\nECLGS Scheme: 8.5% – 13%"). If ZERO interest rates exist in the policy, return "Not mentioned in policy".
-5. "cibilRule": Plain-English key requirement in <=44 chars (e.g. "700+ CIBIL · 5 Enq/30d", "750 CIBIL · 2–3Y Practice", "12–108M Tenure · No CIBIL listed"). Give a concrete verified fact from the policy rather than vague filler whenever possible.
+3. "cibilRule": Plain-English key requirement in <=44 chars (e.g. "700+ CIBIL · 5 Enq/30d", "750 CIBIL · 2–3Y Practice", "12–108M Tenure · No CIBIL listed"). Give a concrete verified fact from the policy rather than vague filler whenever possible.
 
-Return ONLY valid JSON with keys tagline, loanRange, minInterestRate, policyRoiDetails, cibilRule. No markdown or explanation.
+Do NOT extract interest rates or ROI. Return ONLY valid JSON with keys tagline, loanRange, cibilRule. No markdown or explanation.
 
 DOCUMENTS:
 ${trimmedDocs}`;
@@ -256,9 +254,6 @@ function buildLoanPartitions(
     const hasPolicy = matchedSources.some((s) => policyFileCoversPartition(s, key));
     const avgRate = stat.avgRatesByLoanType?.[key];
 
-    if (hasPolicy && hasDocRate && policyRate) {
-      return { key, label, available: true, rate: policyRate, rateSource: 'policy', hasPolicy: true };
-    }
     if (avgRate) {
       return { key, label, available: true, rate: avgRate, rateSource: 'avg_rates', hasPolicy };
     }
@@ -271,27 +266,16 @@ function buildLoanPartitions(
 
 function withInterestSource(
   stat: LivePartnerKbStats,
-  minInterestRate?: string,
+  _minInterestRate?: string,
   matchedSources: SourceInfo[] = []
 ): LivePartnerKbStats {
-  const rate = minInterestRate || stat.minInterestRate;
-  const hasPolicy = hasDocumentedRate(rate);
-  const interestRateSource: 'policy' | 'avg_rates' | 'none' = hasPolicy
-    ? 'policy'
-    : stat.avgInterestRate
-    ? 'avg_rates'
-    : 'none';
-  const policyRoiDetails = hasPolicy
-    ? stat.policyRoiDetails && !/not mentioned in policy/i.test(stat.policyRoiDetails)
-      ? stat.policyRoiDetails
-      : rate || 'Not mentioned in policy'
-    : 'Not mentioned in policy';
+  const interestRateSource: 'avg_rates' | 'none' = stat.avgInterestRate ? 'avg_rates' : 'none';
   return {
     ...stat,
-    minInterestRate: hasPolicy ? rate : stat.avgInterestRate || rate || 'Not in policy',
-    policyRoiDetails,
+    minInterestRate: stat.avgInterestRate || '—',
+    policyRoiDetails: '',
     interestRateSource,
-    loanPartitions: buildLoanPartitions(stat, matchedSources, rate),
+    loanPartitions: buildLoanPartitions(stat, matchedSources),
   };
 }
 
@@ -462,13 +446,13 @@ export async function enrichPartnersWithLlmPolicies(
         withInterestSource(
           {
             ...stat,
-            tagline: 'Policy document not uploaded yet in Knowledge Base',
-            loanRange: 'Policy not uploaded',
-            minInterestRate: 'Not in policy',
-            cibilRule: 'Upload policy workbook in KB',
+            tagline: 'Lending partner',
+            loanRange: '—',
+            minInterestRate: '—',
+            cibilRule: 'See Knowledge Base',
             llmExtracted: false,
           },
-          'Not in policy'
+          '—'
         )
       );
       continue;

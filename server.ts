@@ -252,9 +252,9 @@ app.get('/api/interest-rates', async (_req, res) => {
     const extraRows = Array.from(extraMap.entries()).map(([k, v]) => ({
       id: `extra:${k}`,
       name: v.name,
-      classification: 'Lender (Avg Sheet)',
-      policyRoiDetails: 'Not mentioned in policy',
-      policySource: 'No policy workbook uploaded',
+      classification: 'Lender',
+      policyRoiDetails: '',
+      policySource: '—',
       avgProf: v.prof || '—',
       avgPers: v.pers || '—',
       avgBus: v.bus || '—',

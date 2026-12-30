@@ -275,7 +275,8 @@ export function buildPolicyCheckerExtract(policySources: SourceInfo[]): string {
         const rawLine = cells.length >= 2
           ? `Row ${i + 1}: ${cells[0]} = ${cells.slice(1).join(' | ')}`
           : `Row ${i + 1}: ${cells[0]}`;
-        lines.push(rawLine);
+        const cleanedLine = stripPolicyInterestRateRow(rawLine);
+        if (cleanedLine) lines.push(cleanedLine);
       }
       if (lines.length > 0) {
         sheetLines.push(`Sheet \`${sh.name}\`:\n${lines.join('\n')}`);
@@ -2136,7 +2137,7 @@ export function buildLenderGapFillFromMisAndCam(
 
   const out: string[] = [
     '## TIER 2 — SECONDARY OBSERVATIONAL DATA FROM MIS & CAM (Matched by Lender & Loan Type — NOT Official Policy)',
-    'NOTE: Use these MIS/CAM benchmarks ONLY AFTER generating the Official Policy section, and ONLY to explain fields missing (`Not mentioned in policy`) for the SAME Lender and Loan Type. Always state explicitly that these figures come from historical MIS/CAM observations and NOT from the lender\'s official policy document.',
+    'NOTE: Use these MIS/CAM benchmarks ONLY AFTER generating the Official Policy section, and ONLY to explain missing non-rate fields for the SAME Lender and Loan Type. Always state concisely that these figures come from historical MIS/CAM observations.',
   ];
   if (misRows.length > 0) {
     out.push(
@@ -2553,8 +2554,8 @@ export function buildAverageRatesExtract(
   });
 
   const lines: string[] = [
-    `## AVERAGE BANK INTEREST RATES (Include Alongside Policy Rates / Use When Policy Omits ROI)`,
-    `RULE: Include interest rates from official Policy workbooks AND from this table. Where a policy states an ROI, show it clearly (Policy ROI primary); where a policy omits ROI or differs, include the matching rate from this table. Keep table output clean under "Interest Rate" without citing internal file names like "interest_rates.xlsx" or "interest_rates file only".`,
+    `## INTEREST RATES`,
+    `RULE: Use ONLY these rates for the "Interest Rate" column and rate answers. If a lender/loan type is absent here, write "Not available". NEVER mention policy ROI, "(policy not included)", "not mentioned in policy", "interest_rates.xlsx", or "interest_rates file only".`,
   ];
 
   if (filteredOrPrioritized.length > 0) {
@@ -2643,16 +2644,16 @@ export function buildVerifiedEffectiveRateTable(
   if (!entries.length) return '';
 
   const lines: string[] = [
-    `## VERIFIED EFFECTIVE INTEREST RATE TABLE (POLICY ROI + INTEREST RATES TABLE)`,
+    `## VERIFIED INTEREST RATES`,
     `Loan Type Context: ${requestedLoanType || 'All Loan Types'}`,
-    `RULE: Include interest rates from official Policy workbooks AND the Interest Rates table below. Show Policy ROI as primary where present, and include/fallback to the matching Average Interest Rate where available. Keep output labels clean (do not repeat internal file names like "interest_rates.xlsx" or "interest_rates file only").`,
+    `RULE: Use ONLY these rates for the "Interest Rate" column and rate answers. If a lender/loan type is absent here, write "Not available". NEVER mention policy ROI, "(policy not included)", "not mentioned in policy", "interest_rates.xlsx", or "interest_rates file only".`,
     '',
-    '| Lender | Policy Workbook(s) | Official Policy ROI | Avg Rates (Prof / Pers / Bus) | Effective Rate to Report |',
-    '|---|---|---|---|---|',
+    '| Lender | Prof / Pers / Bus Rates | Interest Rate to Report |',
+    '|---|---|---|',
   ];
 
   for (const e of entries) {
-    lines.push(`| ${e.name} | ${e.fileCol} | ${e.policyRoiText} | ${e.avgSummary} | ${e.effectiveRate} |`);
+    lines.push(`| ${e.name} | ${e.avgSummary} | ${e.effectiveRate} |`);
   }
 
   return lines.join('\n');
@@ -2688,14 +2689,6 @@ function resolveEffectiveRateEntries(
       : 'all';
 
   return PARTNER_DEFS.map((def) => {
-    const allMatched = policySources.filter((s) => def.policyPattern.test(s.file_name));
-    const matched =
-      requestedLoanType && requestedLoanType !== 'All Loan Types'
-        ? allMatched.filter((s) => doesPolicyCoverLoanType(s, requestedLoanType))
-        : allMatched;
-
-    const roiLines = matched.length > 0 ? extractDeterministicPolicyRoiLines(matched) : [];
-    const policyRoiText = roiLines.length > 0 ? roiLines.join(' ; ') : 'Not mentioned in policy';
     const avgEntry = avgMap.get(def.id);
     const byType = avgEntry?.byLoanType || {};
     const avgSummary = avgEntry
@@ -2710,11 +2703,7 @@ function resolveEffectiveRateEntries(
 
     const targetRate = targetPart !== 'all' ? byType[targetPart] : undefined;
     let effectiveRate: string;
-    if (roiLines.length > 0 && targetRate) {
-      effectiveRate = `${policyRoiText} (Policy) | ${targetRate}`;
-    } else if (roiLines.length > 0) {
-      effectiveRate = `${policyRoiText} (Policy)`;
-    } else if (targetRate) {
+    if (targetRate) {
       effectiveRate = targetRate;
     } else if (targetPart === 'all' && avgEntry) {
       effectiveRate = avgSummary;
@@ -2722,8 +2711,7 @@ function resolveEffectiveRateEntries(
       effectiveRate = 'Not available';
     }
 
-    const fileCol = matched.length > 0 ? matched.map((m) => m.file_name).join(', ') : allMatched.length > 0 ? `(No ${requestedLoanType} policy; uploaded: ${allMatched.map((m) => m.file_name).join(', ')})` : 'None';
-    return { id: def.id, name: def.name, fileCol, policyRoiText, avgSummary, effectiveRate };
+    return { id: def.id, name: def.name, avgSummary, effectiveRate };
   });
 }
 
